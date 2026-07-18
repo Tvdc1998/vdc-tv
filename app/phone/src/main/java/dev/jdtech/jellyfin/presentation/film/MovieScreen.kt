@@ -58,6 +58,10 @@ import com.vdc.tv.presentation.theme.spacings
 import com.vdc.tv.presentation.utils.LocalOfflineMode
 import com.vdc.tv.presentation.utils.rememberSafePadding
 import com.vdc.tv.utils.ObserveAsEvents
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.UUID
 import org.jellyfin.sdk.model.api.BaseItemKind
 
@@ -78,6 +82,22 @@ fun MovieScreen(
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadMovie(movieId = movieId) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                viewModel.stopThemeMusic()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.startThemeMusic()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopThemeMusic()
+        }
+    }
 
     LaunchedEffect(state.movie) { state.movie?.let { movie -> downloaderViewModel.update(movie) } }
 

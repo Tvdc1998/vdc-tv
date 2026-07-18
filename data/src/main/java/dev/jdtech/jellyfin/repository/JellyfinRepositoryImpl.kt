@@ -55,6 +55,8 @@ import org.jellyfin.sdk.model.api.SortOrder as ItemSortOrder
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.api.SubtitleProfile
 import org.jellyfin.sdk.model.api.UserConfiguration
+import okhttp3.Request
+import org.json.JSONObject
 import timber.log.Timber
 
 class JellyfinRepositoryImpl(
@@ -581,6 +583,8 @@ class JellyfinRepositoryImpl(
 
     override fun getBaseUrl() = jellyfinApi.api.baseUrl.orEmpty()
 
+    override fun getAccessToken() = jellyfinApi.accessToken
+
     override suspend fun updateDeviceName(name: String) {
         withContext(Dispatchers.IO) {
             jellyfinApi.jellyfin.deviceInfo?.id?.let { id ->
@@ -641,4 +645,39 @@ class JellyfinRepositoryImpl(
             appPreferences.getValue(appPreferences.preferredSubtitleLanguage)
         }
     }
+
+    override suspend fun getThemeSongs(itemId: UUID): List<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val baseUrl = getBaseUrl()
+                val userId = getUserId()
+                val url = "$baseUrl/Items/$itemId/ThemeMedia?userId=$userId&inheritFromParent=true"
+                
+                val request = Request.Builder()
+                    .url(url)
+                    .build()
+                
+                val httpClient = okhttp3.OkHttpClient()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext emptyList()
+                    val body = response.body.string()
+                    val json = JSONObject(body)
+                    val themeSongsResult = json.optJSONObject("ThemeSongsResult")
+                    val items = themeSongsResult?.optJSONArray("Items")
+                    if (items != null && items.length() > 0) {
+                        val accessToken = getAccessToken()
+                        val songList = mutableListOf<String>()
+                        for (i in 0 until items.length()) {
+                            val songId = items.getJSONObject(i).getString("Id")
+                            songList.add("$baseUrl/Audio/$songId/stream?static=true&api_key=$accessToken")
+                        }
+                        return@withContext songList
+                    }
+                }
+                emptyList()
+            } catch (e: Exception) {
+                Timber.e(e)
+                emptyList()
+            }
+        }
 }

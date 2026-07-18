@@ -7,19 +7,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.media3.common.C
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -43,7 +50,8 @@ data class VideoPlayerTrackSelectorDialogResult(val trackType: @C.TrackType Int,
 fun VideoPlayerTrackSelectorDialog(
     trackType: @C.TrackType Int,
     tracks: Array<Track>,
-    // resultNavigator: ResultBackNavigator<VideoPlayerTrackSelectorDialogResult>,
+    onTrackSelected: (VideoPlayerTrackSelectorDialogResult) -> Unit,
+    onDismissRequest: () -> Unit,
 ) {
     val dialogTitle =
         when (trackType) {
@@ -51,58 +59,69 @@ fun VideoPlayerTrackSelectorDialog(
             C.TRACK_TYPE_TEXT -> PlayerLocalR.string.select_subtitle_track
             else -> CoreR.string.unknown_error
         }
-    Surface {
-        Column(modifier = Modifier.padding(MaterialTheme.spacings.medium)) {
-            Text(
-                text = stringResource(id = dialogTitle),
-                style = MaterialTheme.typography.headlineMedium,
-            )
-            Spacer(modifier = Modifier.height(MaterialTheme.spacings.medium))
-            LazyColumn(
-                verticalArrangement =
-                    Arrangement.spacedBy(
-                        MaterialTheme.spacings.medium - MaterialTheme.spacings.extraSmall
-                    ),
-                contentPadding = PaddingValues(vertical = MaterialTheme.spacings.extraSmall),
-            ) {
-                items(tracks) { track ->
-                    Surface(
-                        onClick = {
-                            // resultNavigator.navigateBack(result =
-                            // VideoPlayerTrackSelectorDialogResult(trackType, track.id))
-                        },
-                        enabled = track.supported,
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(4.dp)),
-                        colors =
-                            ClickableSurfaceDefaults.colors(
-                                containerColor = Color.Transparent,
-                                focusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                            ),
-                        border =
-                            ClickableSurfaceDefaults.border(
-                                focusedBorder =
-                                    Border(
-                                        BorderStroke(4.dp, Color.White),
-                                        shape = RoundedCornerShape(10.dp),
-                                    )
-                            ),
-                        scale = ClickableSurfaceScale.None,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(MaterialTheme.spacings.extraSmall),
+    
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.9f).heightIn(max = 500.dp),
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Column(modifier = Modifier.padding(MaterialTheme.spacings.medium)) {
+                Text(
+                    text = stringResource(id = dialogTitle),
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Spacer(modifier = Modifier.height(MaterialTheme.spacings.medium))
+                LazyColumn(
+                    verticalArrangement =
+                        Arrangement.spacedBy(
+                            MaterialTheme.spacings.medium - MaterialTheme.spacings.extraSmall
+                        ),
+                    contentPadding = PaddingValues(vertical = MaterialTheme.spacings.extraSmall),
+                ) {
+                    itemsIndexed(tracks) { index, track ->
+                        Surface(
+                            onClick = {
+                                onTrackSelected(VideoPlayerTrackSelectorDialogResult(trackType, track.id))
+                            },
+                            enabled = track.supported,
+                            modifier = if (index == 0) Modifier.focusRequester(focusRequester) else Modifier,
+                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(4.dp)),
+                            colors =
+                                ClickableSurfaceDefaults.colors(
+                                    containerColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                ),
+                            border =
+                                ClickableSurfaceDefaults.border(
+                                    focusedBorder =
+                                        Border(
+                                            BorderStroke(4.dp, Color.White),
+                                            shape = RoundedCornerShape(10.dp),
+                                        )
+                                ),
+                            scale = ClickableSurfaceScale.None,
                         ) {
-                            RadioButton(selected = track.selected, onClick = null, enabled = true)
-                            Spacer(modifier = Modifier.width(MaterialTheme.spacings.medium))
-                            Text(
-                                text =
-                                    listOf(track.label, track.language, track.codec)
-                                        .mapNotNull { it }
-                                        .joinToString(" - ")
-                                        .ifEmpty { stringResource(id = PlayerLocalR.string.none) },
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(MaterialTheme.spacings.extraSmall),
+                            ) {
+                                RadioButton(selected = track.selected, onClick = null, enabled = true)
+                                Spacer(modifier = Modifier.width(MaterialTheme.spacings.medium))
+                                Text(
+                                    text =
+                                        listOf(track.label, track.language, track.codec)
+                                            .mapNotNull { it }
+                                            .joinToString(" - ")
+                                            .ifEmpty { stringResource(id = PlayerLocalR.string.none) },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
                         }
                     }
                 }
@@ -144,6 +163,8 @@ private fun VideoPlayerTrackSelectorDialogPreview() {
                         supported = false,
                     ),
                 ),
+            onTrackSelected = {},
+            onDismissRequest = {},
         )
     }
 }

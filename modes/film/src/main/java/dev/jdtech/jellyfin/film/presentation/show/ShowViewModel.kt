@@ -7,6 +7,7 @@ import com.vdc.tv.models.FindroidEpisode
 import com.vdc.tv.models.FindroidItemPerson
 import com.vdc.tv.models.FindroidShow
 import com.vdc.tv.repository.JellyfinRepository
+import dev.jdtech.jellyfin.themerr.ThemerrManager
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,10 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.PersonKind
 
 @HiltViewModel
-class ShowViewModel @Inject constructor(private val repository: JellyfinRepository) : ViewModel() {
+class ShowViewModel @Inject constructor(
+    private val repository: JellyfinRepository,
+    private val themerrManager: ThemerrManager,
+) : ViewModel() {
     private val _state = MutableStateFlow(ShowState())
     val state = _state.asStateFlow()
 
@@ -43,6 +47,7 @@ class ShowViewModel @Inject constructor(private val repository: JellyfinReposito
                         writers = writers,
                     )
                 )
+                themerrManager.startTheme(showId)
             } catch (e: Exception) {
                 _state.emit(_state.value.copy(error = e))
             }
@@ -100,5 +105,22 @@ class ShowViewModel @Inject constructor(private val repository: JellyfinReposito
             }
             else -> Unit
         }
+    }
+
+    fun startThemeMusic() {
+        if (::showId.isInitialized) {
+            viewModelScope.launch {
+                themerrManager.startTheme(showId)
+            }
+        }
+    }
+
+    fun stopThemeMusic() {
+        themerrManager.stopTheme()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopThemeMusic()
     }
 }

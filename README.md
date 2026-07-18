@@ -2,7 +2,7 @@
 ![VDC Tv banner](images/vdc_tv_banner.png)
 VDC TV is a VdC Studios Android application for Jellyfin that provides a native user interface to browse and play movies and series.
 
-This project is a customized fork focusing on a clean, native experience for both phone and Android TV.
+This project is a customized fork of findroid focusing on a clean, native experience for both phone and Android TV.
 
 ## Features
 - **Completely native interface**

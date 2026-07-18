@@ -43,6 +43,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.paging)
     implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.work)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

@@ -122,6 +122,8 @@ interface JellyfinRepository {
 
     fun getBaseUrl(): String
 
+    fun getAccessToken(): String?
+
     suspend fun updateDeviceName(name: String)
 
     suspend fun getUserConfiguration(): UserConfiguration?
@@ -137,4 +139,6 @@ interface JellyfinRepository {
     fun getPreferredAudioLanguage(): String?
 
     fun getPreferredSubtitleLanguage(): String?
+
+    suspend fun getThemeSongs(itemId: UUID): List<String>
 }

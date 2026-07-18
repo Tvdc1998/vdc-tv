@@ -61,6 +61,7 @@ val dummyMovie =
         images = FindroidImages(),
         chapters = emptyList(),
         trickplayInfo = null,
+        themeSongIds = emptyList(),
     )
 
 val dummyMovies = listOf(dummyMovie)

@@ -8,6 +8,7 @@ import com.vdc.tv.models.FindroidItemPerson
 import com.vdc.tv.models.FindroidMovie
 import com.vdc.tv.repository.JellyfinRepository
 import com.vdc.tv.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.themerr.ThemerrManager
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ constructor(
     private val repository: JellyfinRepository,
     private val appPreferences: AppPreferences,
     private val videoMetadataParser: VideoMetadataParser,
+    private val themerrManager: ThemerrManager,
 ) : ViewModel() {
     private val _state = MutableStateFlow(MovieState())
     val state = _state.asStateFlow()
@@ -50,6 +52,7 @@ constructor(
                         displayExtraInfo = displayExtraInfo,
                     )
                 )
+                themerrManager.startTheme(movieId)
             } catch (e: Exception) {
                 _state.emit(_state.value.copy(error = e))
             }
@@ -102,5 +105,22 @@ constructor(
             }
             else -> Unit
         }
+    }
+
+    fun startThemeMusic() {
+        if (::movieId.isInitialized) {
+            viewModelScope.launch {
+                themerrManager.startTheme(movieId)
+            }
+        }
+    }
+
+    fun stopThemeMusic() {
+        themerrManager.stopTheme()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopThemeMusic()
     }
 }

@@ -38,8 +38,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
+import com.vdc.tv.ui.dialogs.VideoPlayerTrackSelectorDialog
+import com.vdc.tv.ui.dialogs.VideoPlayerTrackSelectorDialogResult
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
@@ -116,6 +120,7 @@ fun PlayerScreen(
     val videoPlayerState = rememberVideoPlayerState()
 
     var showSubtitleDownloadDialog by remember { mutableStateOf(false) }
+    var showTrackSelectorType by remember { mutableStateOf<Int?>(null) }
 
     var currentPosition by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(viewModel.player.isPlaying) }
@@ -240,7 +245,8 @@ fun PlayerScreen(
                     player = viewModel.player,
                     state = videoPlayerState,
                     focusRequester = focusRequester,
-                    onSubtitleDownloadClick = { showSubtitleDownloadDialog = true }
+                    onSubtitleDownloadClick = { showSubtitleDownloadDialog = true },
+                    onTrackSelectorClick = { showTrackSelectorType = it }
                     // navigator = navigator,
                 )
             },
@@ -256,6 +262,36 @@ fun PlayerScreen(
             onDismissRequest = { showSubtitleDownloadDialog = false }
         )
     }
+
+    if (showTrackSelectorType != null) {
+        val trackType = showTrackSelectorType!!
+        VideoPlayerTrackSelectorDialog(
+            trackType = trackType,
+            tracks = getTracks(viewModel.player, trackType),
+            onTrackSelected = { result ->
+                val type = result.trackType
+                val index = result.index
+
+                if (index == -1) {
+                    viewModel.player.trackSelectionParameters = viewModel.player.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(type)
+                        .setTrackTypeDisabled(type, true)
+                        .build()
+                } else {
+                    viewModel.player.trackSelectionParameters = viewModel.player.trackSelectionParameters
+                        .buildUpon()
+                        .setOverrideForType(
+                            TrackSelectionOverride(viewModel.player.currentTracks.groups[index].mediaTrackGroup, 0),
+                        )
+                        .setTrackTypeDisabled(type, false)
+                        .build()
+                }
+                showTrackSelectorType = null
+            },
+            onDismissRequest = { showTrackSelectorType = null }
+        )
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -268,6 +304,7 @@ fun VideoPlayerControls(
     state: VideoPlayerState,
     focusRequester: FocusRequester,
     onSubtitleDownloadClick: () -> Unit,
+    onTrackSelectorClick: (Int) -> Unit,
     // navigator: DestinationsNavigator,
 ) {
     val onPlayPauseToggle = { shouldPlay: Boolean ->
@@ -298,9 +335,7 @@ fun VideoPlayerControls(
                     state = state,
                     isPlaying = isPlaying,
                     onClick = {
-                        // val tracks = getTracks(player, C.TRACK_TYPE_AUDIO)
-                        // navigator.navigate(VideoPlayerTrackSelectorDialogDestination(C.TRACK_TYPE_AUDIO,
-                        // tracks))
+                        onTrackSelectorClick(C.TRACK_TYPE_AUDIO)
                     },
                 )
                 VideoPlayerMediaButton(
@@ -314,9 +349,7 @@ fun VideoPlayerControls(
                     state = state,
                     isPlaying = isPlaying,
                     onClick = {
-                        // val tracks = getTracks(player, C.TRACK_TYPE_TEXT)
-                        // navigator.navigate(VideoPlayerTrackSelectorDialogDestination(C.TRACK_TYPE_TEXT,
-                        // tracks))
+                        onTrackSelectorClick(C.TRACK_TYPE_TEXT)
                     },
                 )
             }

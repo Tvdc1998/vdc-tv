@@ -313,6 +313,10 @@ class JellyfinRepositoryOfflineImpl(
         return ""
     }
 
+    override fun getAccessToken(): String? {
+        return jellyfinApi.accessToken
+    }
+
     override suspend fun updateDeviceName(name: String) {
         TODO("Not yet implemented")
     }
@@ -368,5 +372,9 @@ class JellyfinRepositoryOfflineImpl(
         } else {
             appPreferences.getValue(appPreferences.preferredSubtitleLanguage)
         }
+    }
+
+    override suspend fun getThemeSongs(itemId: UUID): List<String> {
+        return emptyList()
     }
 }
