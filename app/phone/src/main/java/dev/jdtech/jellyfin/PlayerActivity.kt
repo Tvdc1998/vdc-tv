@@ -40,6 +40,7 @@ import com.vdc.tv.player.local.presentation.PlayerEvents
 import com.vdc.tv.player.local.presentation.PlayerViewModel
 import com.vdc.tv.presentation.player.SpeedSelectionDialogFragment
 import com.vdc.tv.presentation.player.SubtitleDownloadBottomSheetFragment
+import com.vdc.tv.presentation.player.SubtitleSyncDialogFragment
 import com.vdc.tv.presentation.player.TrackSelectionDialogFragment
 import com.vdc.tv.settings.domain.AppPreferences
 import com.vdc.tv.utils.PlayerGestureHelper
@@ -136,6 +137,7 @@ class PlayerActivity : BasePlayerActivity() {
         val audioButton = binding.playerView.findViewById<ImageButton>(R.id.btn_audio_track)
         val subtitleButton = binding.playerView.findViewById<ImageButton>(R.id.btn_subtitle)
         val subtitleDownloadButton = binding.playerView.findViewById<ImageButton>(R.id.btn_subtitle_download)
+        val subtitleSyncButton = binding.playerView.findViewById<ImageButton>(R.id.btn_subtitle_sync)
         val speedButton = binding.playerView.findViewById<ImageButton>(R.id.btn_speed)
         skipSegmentButton = binding.playerView.findViewById(R.id.btn_skip_segment)
         val pipButton = binding.playerView.findViewById<ImageButton>(R.id.btn_pip)
@@ -222,6 +224,10 @@ class PlayerActivity : BasePlayerActivity() {
                                 lockButton.imageAlpha = 255
                                 subtitleButton.isEnabled = true
                                 subtitleButton.imageAlpha = 255
+                                if (viewModel.player is com.vdc.tv.player.local.mpv.MPVPlayer) {
+                                    subtitleSyncButton.isEnabled = true
+                                    subtitleSyncButton.imageAlpha = 255
+                                }
                                 speedButton.isEnabled = true
                                 speedButton.imageAlpha = 255
                                 pipButton.isEnabled = true
@@ -284,6 +290,14 @@ class PlayerActivity : BasePlayerActivity() {
         subtitleButton.isEnabled = false
         subtitleButton.imageAlpha = 75
 
+        if (viewModel.player is com.vdc.tv.player.local.mpv.MPVPlayer) {
+            subtitleSyncButton.isVisible = true
+            subtitleSyncButton.isEnabled = false
+            subtitleSyncButton.imageAlpha = 75
+        } else {
+            subtitleSyncButton.isVisible = false
+        }
+
         speedButton.isEnabled = false
         speedButton.imageAlpha = 75
 
@@ -321,6 +335,11 @@ class PlayerActivity : BasePlayerActivity() {
         subtitleButton.setOnClickListener {
             TrackSelectionDialogFragment(C.TRACK_TYPE_TEXT, viewModel)
                 .show(supportFragmentManager, "trackselectiondialog")
+        }
+
+        subtitleSyncButton.setOnClickListener {
+            SubtitleSyncDialogFragment(viewModel)
+                .show(supportFragmentManager, "subtitlesyncdialog")
         }
 
         subtitleDownloadButton.setOnClickListener {

@@ -195,19 +195,51 @@ class DownloaderImpl(
             }
         }
 
-        database.deleteSource(source.id)
-        File(source.path).delete()
-
-        val mediaStreams = database.getMediaStreamsBySourceId(source.id)
-        for (mediaStream in mediaStreams) {
-            File(mediaStream.path).delete()
-        }
-        database.deleteMediaStreamsBySourceId(source.id)
-
+        deleteSourceFilesAndDatabase(source.id, source.path)
         database.deleteUserData(item.id)
 
         File(context.filesDir, "trickplay/${item.id}").deleteRecursively()
         File(context.filesDir, "images/${item.id}").deleteRecursively()
+    }
+
+    override suspend fun deleteShow(showId: UUID) {
+        val seasons = database.getSeasonsByShowId(showId)
+        for (season in seasons) {
+            deleteSeason(season.id)
+        }
+        database.deleteShow(showId)
+        database.deleteUserData(showId)
+        File(context.filesDir, "trickplay/$showId").deleteRecursively()
+        File(context.filesDir, "images/$showId").deleteRecursively()
+    }
+
+    override suspend fun deleteSeason(seasonId: UUID) {
+        val episodes = database.getEpisodesBySeasonId(seasonId)
+        for (episode in episodes) {
+            val sources = database.getSources(episode.id)
+            for (source in sources) {
+                deleteSourceFilesAndDatabase(source.id, source.path)
+            }
+            database.deleteEpisode(episode.id)
+            database.deleteUserData(episode.id)
+            File(context.filesDir, "trickplay/${episode.id}").deleteRecursively()
+            File(context.filesDir, "images/${episode.id}").deleteRecursively()
+        }
+        database.deleteSeason(seasonId)
+        database.deleteUserData(seasonId)
+        File(context.filesDir, "trickplay/$seasonId").deleteRecursively()
+        File(context.filesDir, "images/$seasonId").deleteRecursively()
+    }
+
+    private fun deleteSourceFilesAndDatabase(sourceId: String, path: String) {
+        database.deleteSource(sourceId)
+        File(path).delete()
+
+        val mediaStreams = database.getMediaStreamsBySourceId(sourceId)
+        for (mediaStream in mediaStreams) {
+            File(mediaStream.path).delete()
+        }
+        database.deleteMediaStreamsBySourceId(sourceId)
     }
 
     override suspend fun getProgress(downloadId: Long?): Pair<Int, Int> {

@@ -63,6 +63,7 @@ import com.vdc.tv.ui.components.player.VideoPlayerSeeker
 import com.vdc.tv.ui.components.player.VideoPlayerState
 import com.vdc.tv.ui.components.player.rememberVideoPlayerState
 import com.vdc.tv.ui.dialogs.SubtitleDownloadDialog
+import com.vdc.tv.ui.dialogs.SubtitleSyncDialog
 import com.vdc.tv.utils.handleDPadKeyEvents
 import java.util.Locale
 import java.util.UUID
@@ -120,6 +121,7 @@ fun PlayerScreen(
     val videoPlayerState = rememberVideoPlayerState()
 
     var showSubtitleDownloadDialog by remember { mutableStateOf(false) }
+    var showSubtitleSyncDialog by remember { mutableStateOf(false) }
     var showTrackSelectorType by remember { mutableStateOf<Int?>(null) }
 
     var currentPosition by remember { mutableLongStateOf(0L) }
@@ -246,6 +248,7 @@ fun PlayerScreen(
                     state = videoPlayerState,
                     focusRequester = focusRequester,
                     onSubtitleDownloadClick = { showSubtitleDownloadDialog = true },
+                    onSubtitleSyncClick = { showSubtitleSyncDialog = true },
                     onTrackSelectorClick = { showTrackSelectorType = it }
                     // navigator = navigator,
                 )
@@ -260,6 +263,14 @@ fun PlayerScreen(
                 viewModel.addSubtitle(url, title, language)
             },
             onDismissRequest = { showSubtitleDownloadDialog = false }
+        )
+    }
+
+    if (showSubtitleSyncDialog) {
+        SubtitleSyncDialog(
+            currentDelay = uiState.subtitleDelay,
+            onDelayChanged = { viewModel.setSubtitleDelay(it) },
+            onDismissRequest = { showSubtitleSyncDialog = false }
         )
     }
 
@@ -304,6 +315,7 @@ fun VideoPlayerControls(
     state: VideoPlayerState,
     focusRequester: FocusRequester,
     onSubtitleDownloadClick: () -> Unit,
+    onSubtitleSyncClick: () -> Unit,
     onTrackSelectorClick: (Int) -> Unit,
     // navigator: DestinationsNavigator,
 ) {
@@ -344,6 +356,14 @@ fun VideoPlayerControls(
                     isPlaying = isPlaying,
                     onClick = onSubtitleDownloadClick,
                 )
+                if (player is com.vdc.tv.player.local.mpv.MPVPlayer) {
+                    VideoPlayerMediaButton(
+                        icon = painterResource(id = R.drawable.ic_timer),
+                        state = state,
+                        isPlaying = isPlaying,
+                        onClick = onSubtitleSyncClick,
+                    )
+                }
                 VideoPlayerMediaButton(
                     icon = painterResource(id = R.drawable.ic_closed_caption),
                     state = state,

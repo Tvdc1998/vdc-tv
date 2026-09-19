@@ -84,6 +84,7 @@ constructor(
         val fileLoaded: Boolean,
         val nextEpisodePopupVisible: Boolean = false,
         val nextEpisodeCountdown: Int = 0,
+        val subtitleDelay: Double = 0.0,
     )
 
     private var items: MutableList<PlayerItem> = mutableListOf()
@@ -523,6 +524,11 @@ constructor(
     fun selectSpeed(speed: Float) {
         player.setPlaybackSpeed(speed)
         playbackSpeed = speed
+    }
+
+    fun setSubtitleDelay(delay: Double) {
+        _uiState.update { it.copy(subtitleDelay = delay) }
+        (player as? com.vdc.tv.player.local.mpv.MPVPlayer)?.setSubtitleDelay(delay)
     }
 
     fun addSubtitle(url: String, title: String?, language: String?) {

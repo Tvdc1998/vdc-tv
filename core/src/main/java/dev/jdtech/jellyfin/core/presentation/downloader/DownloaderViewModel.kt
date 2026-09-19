@@ -116,6 +116,18 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
         when (action) {
             is DownloaderAction.Download -> download(action.item, action.storageIndex)
             is DownloaderAction.DeleteDownload -> deleteDownload(action.item)
+            is DownloaderAction.DeleteShow -> {
+                viewModelScope.launch {
+                    downloader.deleteShow(action.showId)
+                    eventsChannel.send(DownloaderEvent.Deleted)
+                }
+            }
+            is DownloaderAction.DeleteSeason -> {
+                viewModelScope.launch {
+                    downloader.deleteSeason(action.seasonId)
+                    eventsChannel.send(DownloaderEvent.Deleted)
+                }
+            }
             is DownloaderAction.CancelDownload -> cancelDownload(action.item)
         }
     }

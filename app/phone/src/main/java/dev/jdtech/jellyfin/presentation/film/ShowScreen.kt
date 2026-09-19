@@ -46,6 +46,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vdc.tv.PlayerActivity
 import com.vdc.tv.core.R as CoreR
+import com.vdc.tv.core.presentation.downloader.DownloaderAction
+import com.vdc.tv.core.presentation.downloader.DownloaderEvent
+import com.vdc.tv.core.presentation.downloader.DownloaderState
+import com.vdc.tv.core.presentation.downloader.DownloaderViewModel
 import com.vdc.tv.core.presentation.dummy.dummyShow
 import com.vdc.tv.film.presentation.show.ShowAction
 import com.vdc.tv.film.presentation.show.ShowState
@@ -62,7 +66,9 @@ import com.vdc.tv.presentation.film.components.ItemTopBar
 import com.vdc.tv.presentation.film.components.OverviewText
 import com.vdc.tv.presentation.theme.FindroidTheme
 import com.vdc.tv.presentation.theme.spacings
+import com.vdc.tv.presentation.utils.LocalOfflineMode
 import com.vdc.tv.presentation.utils.rememberSafePadding
+import com.vdc.tv.utils.ObserveAsEvents
 import com.vdc.tv.utils.getShowDateString
 import java.util.UUID
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -75,13 +81,33 @@ fun ShowScreen(
     navigateToItem: (item: FindroidItem) -> Unit,
     navigateToPerson: (personId: UUID) -> Unit,
     viewModel: ShowViewModel = hiltViewModel(),
+    downloaderViewModel: DownloaderViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
+    val isOfflineMode = LocalOfflineMode.current
     val uriHandler = LocalUriHandler.current
 
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadShow(showId = showId) }
+
+    LaunchedEffect(state.show) {
+        state.show?.let { show -> downloaderViewModel.update(show) }
+    }
+
+    ObserveAsEvents(downloaderViewModel.events) { event ->
+        when (event) {
+            is DownloaderEvent.Deleted -> {
+                if (isOfflineMode) {
+                    navigateBack()
+                } else {
+                    viewModel.loadShow(showId = showId)
+                }
+            }
+            else -> Unit
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -101,6 +127,7 @@ fun ShowScreen(
 
     ShowScreenLayout(
         state = state,
+        downloaderState = downloaderState,
         onAction = { action ->
             when (action) {
                 is ShowAction.Play -> {
@@ -124,11 +151,17 @@ fun ShowScreen(
             }
             viewModel.onAction(action)
         },
+        onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
 }
 
 @Composable
-private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
+private fun ShowScreenLayout(
+    state: ShowState,
+    downloaderState: DownloaderState,
+    onAction: (ShowAction) -> Unit,
+    onDownloaderAction: (DownloaderAction) -> Unit,
+) {
     val safePadding = rememberSafePadding()
 
     val paddingStart = safePadding.start + MaterialTheme.spacings.default
@@ -208,6 +241,7 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
                     ItemButtonsBar(
                         item = show,
+                        downloaderState = downloaderState,
                         onPlayClick = { startFromBeginning ->
                             onAction(ShowAction.Play(startFromBeginning = startFromBeginning))
                         },
@@ -226,7 +260,9 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
                         onTrailerClick = { uri -> onAction(ShowAction.PlayTrailer(uri)) },
                         onDownloadClick = {},
                         onDownloadCancelClick = {},
-                        onDownloadDeleteClick = {},
+                        onDownloadDeleteClick = {
+                            onDownloaderAction(DownloaderAction.DeleteShow(show.id))
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         canPlay = state.seasons.isNotEmpty(),
                     )
@@ -320,5 +356,12 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
 @PreviewScreenSizes
 @Composable
 private fun EpisodeScreenLayoutPreview() {
-    FindroidTheme { ShowScreenLayout(state = ShowState(show = dummyShow), onAction = {}) }
+    FindroidTheme {
+        ShowScreenLayout(
+            state = ShowState(show = dummyShow),
+            downloaderState = DownloaderState(),
+            onAction = {},
+            onDownloaderAction = {},
+        )
+    }
 }

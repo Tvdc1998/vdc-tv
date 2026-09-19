@@ -34,7 +34,12 @@ class SubtitleDownloadBottomSheetFragment : BottomSheetDialogFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        itemId = arguments?.getSerializable(ARG_ITEM_ID) as? UUID
+        itemId = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            arguments?.getSerializable(ARG_ITEM_ID, UUID::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            arguments?.getSerializable(ARG_ITEM_ID) as? UUID
+        }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)

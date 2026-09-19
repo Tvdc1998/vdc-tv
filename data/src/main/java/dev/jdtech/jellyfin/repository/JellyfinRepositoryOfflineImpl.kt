@@ -57,12 +57,48 @@ class JellyfinRepositoryOfflineImpl(
 
     override suspend fun getShow(itemId: UUID): FindroidShow =
         withContext(Dispatchers.IO) {
-            database.getShow(itemId).toFindroidShow(database, jellyfinApi.userId!!)
+            val show = database.getShow(itemId).toFindroidShow(database, jellyfinApi.userId!!)
+            val episodes = database.getEpisodesByShowId(itemId)
+            if (episodes.isNotEmpty()) {
+                show.copy(
+                    sources =
+                        listOf(
+                            FindroidSource(
+                                id = "local",
+                                name = "Local",
+                                type = com.vdc.tv.models.FindroidSourceType.LOCAL,
+                                path = "local",
+                                size = 0,
+                                mediaStreams = emptyList(),
+                            )
+                        )
+                )
+            } else {
+                show
+            }
         }
 
     override suspend fun getSeason(itemId: UUID): FindroidSeason =
         withContext(Dispatchers.IO) {
-            database.getSeason(itemId).toFindroidSeason(database, jellyfinApi.userId!!)
+            val season = database.getSeason(itemId).toFindroidSeason(database, jellyfinApi.userId!!)
+            val episodes = database.getEpisodesBySeasonId(itemId)
+            if (episodes.isNotEmpty()) {
+                season.copy(
+                    sources =
+                        listOf(
+                            FindroidSource(
+                                id = "local",
+                                name = "Local",
+                                type = com.vdc.tv.models.FindroidSourceType.LOCAL,
+                                path = "local",
+                                size = 0,
+                                mediaStreams = emptyList(),
+                            )
+                        )
+                )
+            } else {
+                season
+            }
         }
 
     override suspend fun getEpisode(itemId: UUID): FindroidEpisode =
@@ -74,9 +110,54 @@ class JellyfinRepositoryOfflineImpl(
         return emptyList()
     }
 
-    override suspend fun getItem(itemId: UUID): FindroidItem? {
-        return null
-    }
+    override suspend fun getItem(itemId: UUID): FindroidItem? =
+        withContext(Dispatchers.IO) {
+            val item = try {
+                val movie = database.getMovie(itemId)
+                movie.toFindroidMovie(database, jellyfinApi.userId!!)
+            } catch (_: Exception) {
+                try {
+                    val show = database.getShow(itemId)
+                    show.toFindroidShow(database, jellyfinApi.userId!!)
+                } catch (_: Exception) {
+                    try {
+                        val season = database.getSeason(itemId)
+                        season.toFindroidSeason(database, jellyfinApi.userId!!)
+                    } catch (_: Exception) {
+                        try {
+                            val episode = database.getEpisode(itemId)
+                            episode.toFindroidEpisode(database, jellyfinApi.userId!!)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            } ?: return@withContext null
+
+            val episodes = when (item) {
+                is FindroidShow -> database.getEpisodesByShowId(itemId)
+                is FindroidSeason -> database.getEpisodesBySeasonId(itemId)
+                else -> emptyList()
+            }
+
+            if (episodes.isNotEmpty()) {
+                val localSource = FindroidSource(
+                    id = "local",
+                    name = "Local",
+                    type = com.vdc.tv.models.FindroidSourceType.LOCAL,
+                    path = "local",
+                    size = 0,
+                    mediaStreams = emptyList(),
+                )
+                when (item) {
+                    is FindroidShow -> item.copy(sources = listOf(localSource))
+                    is FindroidSeason -> item.copy(sources = listOf(localSource))
+                    else -> item
+                }
+            } else {
+                item
+            }
+        }
 
     override suspend fun getItems(
         parentId: UUID?,
@@ -174,6 +255,25 @@ class JellyfinRepositoryOfflineImpl(
         withContext(Dispatchers.IO) {
             database.getSeasonsByShowId(seriesId).map {
                 it.toFindroidSeason(database, jellyfinApi.userId!!)
+            }.map { season ->
+                val episodes = database.getEpisodesBySeasonId(season.id)
+                if (episodes.isNotEmpty()) {
+                    season.copy(
+                        sources =
+                            listOf(
+                                FindroidSource(
+                                    id = "local",
+                                    name = "Local",
+                                    type = com.vdc.tv.models.FindroidSourceType.LOCAL,
+                                    path = "local",
+                                    size = 0,
+                                    mediaStreams = emptyList(),
+                                )
+                            )
+                    )
+                } else {
+                    season
+                }
             }
         }
 
@@ -337,6 +437,26 @@ class JellyfinRepositoryOfflineImpl(
                 database
                     .getShowsByServerId(appPreferences.getValue(appPreferences.currentServer)!!)
                     .map { it.toFindroidShow(database, jellyfinApi.userId!!) }
+                    .map { show ->
+                        val episodes = database.getEpisodesByShowId(show.id)
+                        if (episodes.isNotEmpty()) {
+                            show.copy(
+                                sources =
+                                    listOf(
+                                        FindroidSource(
+                                            id = "local",
+                                            name = "Local",
+                                            type = com.vdc.tv.models.FindroidSourceType.LOCAL,
+                                            path = "local",
+                                            size = 0,
+                                            mediaStreams = emptyList(),
+                                        )
+                                    )
+                            )
+                        } else {
+                            show
+                        }
+                    }
             )
             items
         }

@@ -68,10 +68,16 @@ import com.vdc.tv.film.presentation.show.ShowAction
 import com.vdc.tv.film.presentation.show.ShowState
 import com.vdc.tv.film.presentation.show.ShowViewModel
 import com.vdc.tv.models.FindroidItem
+import com.vdc.tv.models.isDownloaded
+import com.vdc.tv.core.presentation.downloader.DownloaderAction
+import com.vdc.tv.core.presentation.downloader.DownloaderEvent
+import com.vdc.tv.core.presentation.downloader.DownloaderViewModel
 import com.vdc.tv.presentation.theme.FindroidTheme
 import com.vdc.tv.presentation.theme.spacings
+
 import com.vdc.tv.ui.components.Direction
 import com.vdc.tv.ui.components.ItemCard
+import com.vdc.tv.utils.ObserveAsEvents
 import com.vdc.tv.utils.getShowDateString
 import java.util.UUID
 
@@ -81,6 +87,7 @@ fun ShowScreen(
     navigateToItem: (item: FindroidItem) -> Unit,
     navigateToPlayer: (itemId: UUID) -> Unit,
     viewModel: ShowViewModel = hiltViewModel(),
+    downloaderViewModel: DownloaderViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -88,6 +95,19 @@ fun ShowScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadShow(showId) }
+
+    LaunchedEffect(state.show) {
+        state.show?.let { show -> downloaderViewModel.update(show) }
+    }
+
+    ObserveAsEvents(downloaderViewModel.events) { event ->
+        when (event) {
+            is DownloaderEvent.Deleted -> {
+                viewModel.loadShow(showId)
+            }
+            else -> Unit
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -124,11 +144,16 @@ fun ShowScreen(
             }
             viewModel.onAction(action)
         },
+        onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
 }
 
 @Composable
-private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
+private fun ShowScreenLayout(
+    state: ShowState,
+    onAction: (ShowAction) -> Unit,
+    onDownloaderAction: (DownloaderAction) -> Unit,
+) {
     val focusRequester = remember { FocusRequester() }
     val configuration = LocalConfiguration.current
     val locale = configuration.locales.get(0)
@@ -337,6 +362,20 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
                                             )
                                     )
                                 }
+                                if (show.isDownloaded()) {
+                                    Button(
+                                        onClick = {
+                                            onDownloaderAction(DownloaderAction.DeleteShow(show.id))
+                                        }
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = CoreR.drawable.ic_trash),
+                                            contentDescription = null,
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(text = stringResource(id = CoreR.string.delete_download))
+                                    }
+                                }
                             }
                             Spacer(modifier = Modifier.height(MaterialTheme.spacings.default))
                             Row(
@@ -414,6 +453,10 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
 @Composable
 private fun ShowScreenLayoutPreview() {
     FindroidTheme {
-        ShowScreenLayout(state = ShowState(show = dummyShow, nextUp = dummyEpisode), onAction = {})
+        ShowScreenLayout(
+            state = ShowState(show = dummyShow, nextUp = dummyEpisode),
+            onAction = {},
+            onDownloaderAction = {},
+        )
     }
 }

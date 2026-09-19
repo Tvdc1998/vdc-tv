@@ -489,6 +489,11 @@ class MPVPlayer(
         }, 500)
     }
 
+    fun setSubtitleDelay(delaySeconds: Double) {
+        Timber.d("Setting subtitle delay: $delaySeconds")
+        MPVLib.setPropertyDouble("sub-delay", delaySeconds)
+    }
+
     // Timeline wrapper
     private val timeline: Timeline =
         object : Timeline() {

@@ -22,4 +22,6 @@
     <string name="player_controls_skip_preview">Skip preview</string>
     <string name="player_controls_skip_commercial">Skip commercial</string>
     <string name="player_controls_skip_unknown">Skip</string>
+    <string name="subtitle_sync">Subtitle Sync</string>
+    <string name="subtitle_delay_value">%1$.1fs</string>
 </resources>
