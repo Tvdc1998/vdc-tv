@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script type="module" crossorigin src="./assets/polyfills-YE6Wx4XR.js"></script>
+
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, user-scalable=no" />
+    <meta name="theme-color" content="#09090d" />
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+      html[data-webtv-scaled='1'] #app,
+      html[data-webtv-scaled='1'] #portal {
+        width: 1920px;
+        height: 1080px;
+        transform-origin: 0 0;
+        transform: scale(var(--webtv-scale, 1));
+      }
+      html[data-webtv-scaled='1'] #portal {
+        position: fixed;
+        top: 0;
+        left: 0;
+      }
+    </style>
+    <title>VDC TV</title>
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="shortcut icon" type="image/png" href="./icon.png" />
+    <link rel="apple-touch-icon" href="./logo.png" />
+    <script>
+      (function () {
+        function replaceChildren() {
+          while (this.firstChild) {
+            this.removeChild(this.firstChild);
+          }
+          for (var i = 0; i < arguments.length; i++) {
+            var node = arguments[i];
+            if (node === null || node === undefined) continue;
+            if (typeof this.append === 'function') {
+              this.append(node);
+            } else {
+              this.appendChild(
+                typeof node === 'object' && node.nodeType ? node : document.createTextNode(String(node)),
+              );
+            }
+          }
+        }
+        var protos = [
+          typeof Element !== 'undefined' && Element.prototype,
+          typeof Document !== 'undefined' && Document.prototype,
+          typeof DocumentFragment !== 'undefined' && DocumentFragment.prototype,
+        ];
+        for (var p = 0; p < protos.length; p++) {
+          if (protos[p] && typeof protos[p].replaceChildren !== 'function') {
+            protos[p].replaceChildren = replaceChildren;
+          }
+        }
+      })();
+    </script>
+    <script>
+      (function () {
+        var TARGET_W = 1920;
+        var TARGET_H = 1080;
+        var MIN_SCALE = 0.35;
+        var MAX_SCALE = 1;
+
+        function clamp(val, min, max) {
+          return Math.max(min, Math.min(max, val));
+        }
+
+        function updateViewportScale() {
+          var vw = window.innerWidth || document.documentElement.clientWidth || TARGET_W;
+          var vh = window.innerHeight || document.documentElement.clientHeight || TARGET_H;
+          var root = document.documentElement;
+          if (vw < TARGET_W - 10 || vh < TARGET_H - 10) {
+            var scale = clamp(Math.min(vw / TARGET_W, vh / TARGET_H), MIN_SCALE, MAX_SCALE);
+            root.dataset.webtvScaled = '1';
+            root.style.setProperty('--webtv-scale', scale.toFixed(4));
+          } else {
+            delete root.dataset.webtvScaled;
+            root.style.removeProperty('--webtv-scale');
+          }
+        }
+
+        updateViewportScale();
+        window.addEventListener('resize', updateViewportScale);
+        window.addEventListener('orientationchange', updateViewportScale);
+        document.addEventListener('DOMContentLoaded', updateViewportScale);
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-bz5UUGQ-.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Cse1DKO1.css">
+    <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
+    <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
+  </head>
+  <body>
+    <div id="app" tabindex="-1"></div>
+    <div id="portal"></div>
+    <div id="boot">
+      <div class="boot-glow" aria-hidden="true"></div>
+      <div class="boot-stage">
+        <img class="boot-logo" src="./logo.png" alt="VDC TV" />
+        <div class="boot-sweep" aria-hidden="true"></div>
+      </div>
+    </div>
+    <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+    <script nomodule crossorigin id="vite-legacy-polyfill" src="./assets/polyfills-legacy-CkH6gByW.js"></script>
+    <script nomodule crossorigin id="vite-legacy-entry" data-src="./assets/index-legacy-DLFpljTY.js">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
+  </body>
+</html>

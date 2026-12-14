@@ -40,6 +40,9 @@ import com.vdc.tv.core.presentation.downloader.DownloaderEvent
 import com.vdc.tv.core.presentation.downloader.DownloaderState
 import com.vdc.tv.core.presentation.downloader.DownloaderViewModel
 import com.vdc.tv.core.presentation.dummy.dummySeason
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.MediaManageButtons
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.film.presentation.season.SeasonAction
 import com.vdc.tv.film.presentation.season.SeasonState
 import com.vdc.tv.film.presentation.season.SeasonViewModel
@@ -67,13 +70,19 @@ fun SeasonScreen(
     navigateToSeries: (seriesId: UUID) -> Unit,
     viewModel: SeasonViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val isOfflineMode = LocalOfflineMode.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
+    val manageState by manageViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadSeason(seasonId = seasonId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadSeason(seasonId = seasonId)
+    }
 
     LaunchedEffect(state.season) {
         state.season?.let { season -> downloaderViewModel.update(season) }
@@ -95,6 +104,12 @@ fun SeasonScreen(
     SeasonScreenLayout(
         state = state,
         downloaderState = downloaderState,
+        isAdministrator = manageState.isAdministrator,
+        onEditImages = {
+            state.season?.let { season ->
+                manageViewModel.openEditImages(itemId = season.id, itemName = season.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is SeasonAction.Play -> {
@@ -113,12 +128,28 @@ fun SeasonScreen(
         },
         onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
+
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
 private fun SeasonScreenLayout(
     state: SeasonState,
     downloaderState: DownloaderState,
+    isAdministrator: Boolean,
+    onEditImages: () -> Unit,
     onAction: (SeasonAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -202,6 +233,15 @@ private fun SeasonScreenLayout(
                             Modifier.padding(start = paddingStart, end = paddingEnd).fillMaxWidth(),
                         canPlay = state.episodes.isNotEmpty(),
                     )
+                    if (isAdministrator) {
+                        MediaManageButtons(
+                            showIdentify = false,
+                            onIdentify = {},
+                            onEditImages = onEditImages,
+                            modifier =
+                                Modifier.padding(start = paddingStart, end = paddingEnd),
+                        )
+                    }
                 }
                 items(items = state.episodes, key = { episode -> episode.id }) { episode ->
                     EpisodeCard(
@@ -244,6 +284,8 @@ private fun SeasonScreenLayoutPreview() {
         SeasonScreenLayout(
             state = SeasonState(season = dummySeason),
             downloaderState = DownloaderState(),
+            isAdministrator = false,
+            onEditImages = {},
             onAction = {},
             onDownloaderAction = {},
         )

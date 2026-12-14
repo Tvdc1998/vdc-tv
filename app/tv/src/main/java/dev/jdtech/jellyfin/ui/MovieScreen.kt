@@ -51,6 +51,9 @@ import com.vdc.tv.core.R as CoreR
 import com.vdc.tv.core.presentation.dummy.dummyMovie
 import com.vdc.tv.core.presentation.dummy.dummyVideoMetadata
 import com.vdc.tv.core.presentation.theme.Yellow
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.IdentifyDialog
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.film.presentation.movie.MovieAction
 import com.vdc.tv.film.presentation.movie.MovieState
 import com.vdc.tv.film.presentation.movie.MovieViewModel
@@ -64,10 +67,16 @@ fun MovieScreen(
     movieId: UUID,
     navigateToPlayer: (itemId: UUID) -> Unit,
     viewModel: MovieViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val manageState by manageViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadMovie(movieId = movieId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadMovie(movieId = movieId)
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -87,6 +96,22 @@ fun MovieScreen(
 
     MovieScreenLayout(
         state = state,
+        isAdministrator = manageState.isAdministrator,
+        onIdentify = {
+            state.movie?.let { movie ->
+                manageViewModel.openIdentify(
+                    itemId = movie.id,
+                    itemType = "Movie",
+                    title = movie.name,
+                    year = movie.productionYear,
+                )
+            }
+        },
+        onEditImages = {
+            state.movie?.let { movie ->
+                manageViewModel.openEditImages(itemId = movie.id, itemName = movie.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is MovieAction.Play -> {
@@ -97,10 +122,45 @@ fun MovieScreen(
             viewModel.onAction(action)
         },
     )
+
+    manageState.identify?.let { dialogState ->
+        IdentifyDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeIdentify() },
+            onTitleChange = manageViewModel::setIdentifyTitle,
+            onYearChange = manageViewModel::setIdentifyYear,
+            onTmdbIdChange = manageViewModel::setIdentifyTmdbId,
+            onImdbIdChange = manageViewModel::setIdentifyImdbId,
+            onTvdbIdChange = manageViewModel::setIdentifyTvdbId,
+            onReplaceAllMetadataChange = manageViewModel::setReplaceAllMetadata,
+            onReplaceAllImagesChange = manageViewModel::setReplaceAllImages,
+            onSearch = manageViewModel::searchIdentify,
+            onApply = manageViewModel::applyIdentify,
+        )
+    }
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
-private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit) {
+private fun MovieScreenLayout(
+    state: MovieState,
+    isAdministrator: Boolean,
+    onIdentify: () -> Unit,
+    onEditImages: () -> Unit,
+    onAction: (MovieAction) -> Unit,
+) {
     val focusRequester = remember { FocusRequester() }
     val configuration = LocalConfiguration.current
     val locale = configuration.locales.get(0)
@@ -268,6 +328,14 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                                     )
                             )
                         }
+                        if (isAdministrator) {
+                            Button(onClick = onIdentify) {
+                                Text(text = "Identify")
+                            }
+                            Button(onClick = onEditImages) {
+                                Text(text = "Edit Images")
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(MaterialTheme.spacings.default))
                     Row(
@@ -330,6 +398,9 @@ private fun MovieScreenLayoutPreview() {
     FindroidTheme {
         MovieScreenLayout(
             state = MovieState(movie = dummyMovie, videoMetadata = dummyVideoMetadata),
+            isAdministrator = false,
+            onIdentify = {},
+            onEditImages = {},
             onAction = {},
         )
     }

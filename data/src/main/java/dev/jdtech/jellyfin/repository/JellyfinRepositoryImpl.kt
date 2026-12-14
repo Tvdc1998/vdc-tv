@@ -16,6 +16,9 @@ import com.vdc.tv.models.FindroidSeason
 import com.vdc.tv.models.FindroidSegment
 import com.vdc.tv.models.FindroidShow
 import com.vdc.tv.models.FindroidSource
+import com.vdc.tv.models.ItemImageInfo
+import com.vdc.tv.models.RemoteImageInfo
+import com.vdc.tv.models.RemoteMetadataResult
 import com.vdc.tv.models.RemoteSubtitleDto
 import com.vdc.tv.models.SortBy
 import com.vdc.tv.models.SortOrder
@@ -30,6 +33,7 @@ import com.vdc.tv.models.toFindroidShow
 import com.vdc.tv.models.toFindroidSource
 import com.vdc.tv.settings.domain.AppPreferences
 import java.io.File
+import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -55,7 +59,11 @@ import org.jellyfin.sdk.model.api.SortOrder as ItemSortOrder
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.api.SubtitleProfile
 import org.jellyfin.sdk.model.api.UserConfiguration
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 
@@ -746,6 +754,318 @@ class JellyfinRepositoryImpl(
             appPreferences.getValue(appPreferences.getUserPreferredSubtitleLanguage(userId))
         } else {
             appPreferences.getValue(appPreferences.preferredSubtitleLanguage)
+        }
+    }
+
+    // ---- Remote metadata (Identify) and image management (admin) ----
+
+    private val manageHttpClient = OkHttpClient()
+
+    private fun manageAuthHeader(): String {
+        val token = jellyfinApi.accessToken
+            ?: throw IllegalStateException("Not authenticated: no access token")
+        return "MediaBrowser Token=\"$token\""
+    }
+
+    private fun manageBaseUrl(): String {
+        val base = getBaseUrl().trimEnd('/')
+        if (base.isBlank()) throw IllegalStateException("No Jellyfin server URL is configured")
+        return base
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private fun parseImageArray(body: String): List<ItemImageInfo> {
+        val array = try {
+            JSONArray(body)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                add(
+                    ItemImageInfo(
+                        imageType = item.optString("ImageType"),
+                        imageIndex = item.optInt("ImageIndex", 0),
+                        width = item.optInt("Width", 0).takeIf { it > 0 },
+                        height = item.optInt("Height", 0).takeIf { it > 0 },
+                        imageTag = item.optString("ImageTag").takeIf { it.isNotBlank() },
+                    )
+                )
+            }
+        }
+    }
+
+    override suspend fun isCurrentUserAdministrator(): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                jellyfinApi.userApi.getCurrentUser().content.policy?.isAdministrator == true
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to read current user policy")
+                false
+            }
+        }
+
+    /**
+     * Maps an item type to a supported remote-search endpoint. Jellyfin has no Episode
+     * or Season search endpoint, so those return null.
+     */
+    private fun remoteSearchEndpoint(itemType: String): String? = when (itemType.trim().lowercase()) {
+        "movie" -> "Movie"
+        "series", "show" -> "Series"
+        "boxset", "box_set" -> "BoxSet"
+        "musicalbum", "music_album" -> "MusicAlbum"
+        "musicartist", "music_artist" -> "MusicArtist"
+        "musicvideo", "music_video" -> "MusicVideo"
+        "person" -> "Person"
+        "book" -> "Book"
+        "trailer" -> "Trailer"
+        else -> null
+    }
+
+    override suspend fun searchRemoteMetadata(
+        itemId: UUID,
+        itemType: String,
+        name: String,
+        year: Int?,
+        providerIds: Map<String, String>,
+    ): List<RemoteMetadataResult> = withContext(Dispatchers.IO) {
+        val endpoint = remoteSearchEndpoint(itemType)
+            ?: throw IllegalArgumentException(
+                "Jellyfin cannot search remote metadata for \"$itemType\" items"
+            )
+        val payload =
+            JSONObject().apply {
+                put(
+                    "SearchInfo",
+                    JSONObject().apply {
+                        put("Name", name)
+                        year?.let { put("Year", it) }
+                        if (providerIds.isNotEmpty()) {
+                            put("ProviderIds", JSONObject().apply {
+                                providerIds.forEach { (key, value) -> put(key, value) }
+                            })
+                        }
+                    },
+                )
+                put("IncludeDisabledProviders", false)
+            }
+
+        val url = "${manageBaseUrl()}/Items/RemoteSearch/$endpoint"
+        val request =
+            Request.Builder()
+                .url(url)
+                .addHeader("Authorization", manageAuthHeader())
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+        try {
+            manageHttpClient.newCall(request).execute().use { response ->
+                val body = response.body.string()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Remote metadata search failed (HTTP ${response.code})"
+                    )
+                }
+                val array = try {
+                    JSONArray(body)
+                } catch (_: Exception) {
+                    return@use emptyList()
+                }
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val result = array.optJSONObject(index) ?: continue
+                        val providerIdsMap = buildMap {
+                            result.optJSONObject("ProviderIds")?.let { ids ->
+                                ids.keys().forEach { key ->
+                                    ids.optString(key).takeIf { it.isNotBlank() }?.let {
+                                        put(key, it)
+                                    }
+                                }
+                            }
+                        }
+                        add(
+                            RemoteMetadataResult(
+                                name = result.optString("Name"),
+                                productionYear = result.optInt("ProductionYear", 0).takeIf { it > 0 },
+                                overview = result.optString("Overview").takeIf { it.isNotBlank() },
+                                imageUrl = result.optString("ImageUrl").takeIf { it.isNotBlank() },
+                                providerName = result.optString("SearchProviderName").takeIf { it.isNotBlank() },
+                                providerIds = providerIdsMap,
+                                rawJson = result.toString(),
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Remote metadata search failed for $itemId")
+            throw e
+        }
+    }
+
+    override suspend fun applyRemoteMetadata(
+        itemId: UUID,
+        result: RemoteMetadataResult,
+        replaceAllMetadata: Boolean,
+        replaceAllImages: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val url = "${manageBaseUrl()}/Items/RemoteSearch/Apply/$itemId" +
+            "?ReplaceAllMetadata=$replaceAllMetadata&ReplaceAllImages=$replaceAllImages"
+        val request =
+            Request.Builder()
+                .url(url)
+                .addHeader("Authorization", manageAuthHeader())
+                .post(result.rawJson.toRequestBody("application/json".toMediaType()))
+                .build()
+        try {
+            manageHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Applying metadata failed (HTTP ${response.code})"
+                    )
+                }
+            }
+            Timber.i("Applied remote metadata to $itemId from ${result.providerLabel}")
+            true
+        } catch (e: Exception) {
+            Timber.e(e, "Applying remote metadata failed for $itemId")
+            throw e
+        }
+    }
+
+    override suspend fun getItemImages(itemId: UUID): List<ItemImageInfo> =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request.Builder()
+                    .url("${manageBaseUrl()}/Items/$itemId/Images")
+                    .addHeader("Authorization", manageAuthHeader())
+                    .get()
+                    .build()
+            try {
+                manageHttpClient.newCall(request).execute().use { response ->
+                    val body = response.body.string()
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException(
+                            "Loading item images failed (HTTP ${response.code})"
+                        )
+                    }
+                    parseImageArray(body)
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "Loading item images failed for $itemId")
+                throw e
+            }
+        }
+
+    override suspend fun deleteItemImage(
+        itemId: UUID,
+        imageType: String,
+        imageIndex: Int,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val request =
+            Request.Builder()
+                .url("${manageBaseUrl()}/Items/$itemId/Images/$imageType/$imageIndex")
+                .addHeader("Authorization", manageAuthHeader())
+                .delete()
+                .build()
+        try {
+            manageHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Deleting image failed (HTTP ${response.code})"
+                    )
+                }
+            }
+            Timber.i("Deleted $imageType[$imageIndex] for $itemId")
+            true
+        } catch (e: Exception) {
+            Timber.e(e, "Deleting image failed for $itemId")
+            throw e
+        }
+    }
+
+    override suspend fun getRemoteImages(
+        itemId: UUID,
+        imageType: String,
+        includeAllLanguages: Boolean,
+    ): List<RemoteImageInfo> = withContext(Dispatchers.IO) {
+        val url = "${manageBaseUrl()}/Items/$itemId/RemoteImages" +
+            "?type=${encode(imageType)}&startIndex=0&limit=40&includeAllLanguages=$includeAllLanguages"
+        val request =
+            Request.Builder()
+                .url(url)
+                .addHeader("Authorization", manageAuthHeader())
+                .get()
+                .build()
+        try {
+            manageHttpClient.newCall(request).execute().use { response ->
+                val body = response.body.string()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Remote image search failed (HTTP ${response.code})"
+                    )
+                }
+                val array = try {
+                    JSONObject(body).optJSONArray("Images")
+                } catch (_: Exception) {
+                    null
+                } ?: return@use emptyList()
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val image = array.optJSONObject(index) ?: continue
+                        add(
+                            RemoteImageInfo(
+                                providerName = image.optString("ProviderName").takeIf { it.isNotBlank() },
+                                url = image.optString("Url").takeIf { it.isNotBlank() },
+                                thumbnailUrl = image.optString("ThumbnailUrl").takeIf { it.isNotBlank() },
+                                width = image.optInt("Width", 0).takeIf { it > 0 },
+                                height = image.optInt("Height", 0).takeIf { it > 0 },
+                                language = image.optString("Language").takeIf { it.isNotBlank() },
+                                communityRating = image.optDouble("CommunityRating").takeIf { !it.isNaN() },
+                                voteCount = image.optInt("VoteCount", 0).takeIf { it > 0 },
+                                type = image.optString("Type").takeIf { it.isNotBlank() },
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Remote $imageType image search failed for $itemId")
+            throw e
+        }
+    }
+
+    override suspend fun downloadRemoteImage(
+        itemId: UUID,
+        imageType: String,
+        imageUrl: String,
+        providerName: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val providerParam =
+            providerName?.takeIf { it.isNotBlank() }?.let { "&providerName=${encode(it)}" }.orEmpty()
+        val url = "${manageBaseUrl()}/Items/$itemId/RemoteImages/Download" +
+            "?type=${encode(imageType)}&imageUrl=${encode(imageUrl)}$providerParam"
+        val request =
+            Request.Builder()
+                .url(url)
+                .addHeader("Authorization", manageAuthHeader())
+                .post("".toRequestBody("application/json".toMediaType()))
+                .build()
+        try {
+            manageHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Downloading image failed (HTTP ${response.code})"
+                    )
+                }
+            }
+            Timber.i("Downloaded remote $imageType image for $itemId")
+            true
+        } catch (e: Exception) {
+            Timber.e(e, "Downloading remote image failed for $itemId")
+            throw e
         }
     }
 

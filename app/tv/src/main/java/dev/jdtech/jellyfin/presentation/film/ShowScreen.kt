@@ -64,6 +64,9 @@ import com.vdc.tv.core.R as CoreR
 import com.vdc.tv.core.presentation.dummy.dummyEpisode
 import com.vdc.tv.core.presentation.dummy.dummyShow
 import com.vdc.tv.core.presentation.theme.Yellow
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.IdentifyDialog
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.film.presentation.show.ShowAction
 import com.vdc.tv.film.presentation.show.ShowState
 import com.vdc.tv.film.presentation.show.ShowViewModel
@@ -88,13 +91,19 @@ fun ShowScreen(
     navigateToPlayer: (itemId: UUID) -> Unit,
     viewModel: ShowViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val manageState by manageViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadShow(showId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadShow(showId)
+    }
 
     LaunchedEffect(state.show) {
         state.show?.let { show -> downloaderViewModel.update(show) }
@@ -127,6 +136,22 @@ fun ShowScreen(
 
     ShowScreenLayout(
         state = state,
+        isAdministrator = manageState.isAdministrator,
+        onIdentify = {
+            state.show?.let { show ->
+                manageViewModel.openIdentify(
+                    itemId = show.id,
+                    itemType = "Series",
+                    title = show.name,
+                    year = show.productionYear,
+                )
+            }
+        },
+        onEditImages = {
+            state.show?.let { show ->
+                manageViewModel.openEditImages(itemId = show.id, itemName = show.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is ShowAction.Play -> {
@@ -146,11 +171,43 @@ fun ShowScreen(
         },
         onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
+
+    manageState.identify?.let { dialogState ->
+        IdentifyDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeIdentify() },
+            onTitleChange = manageViewModel::setIdentifyTitle,
+            onYearChange = manageViewModel::setIdentifyYear,
+            onTmdbIdChange = manageViewModel::setIdentifyTmdbId,
+            onImdbIdChange = manageViewModel::setIdentifyImdbId,
+            onTvdbIdChange = manageViewModel::setIdentifyTvdbId,
+            onReplaceAllMetadataChange = manageViewModel::setReplaceAllMetadata,
+            onReplaceAllImagesChange = manageViewModel::setReplaceAllImages,
+            onSearch = manageViewModel::searchIdentify,
+            onApply = manageViewModel::applyIdentify,
+        )
+    }
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
 private fun ShowScreenLayout(
     state: ShowState,
+    isAdministrator: Boolean,
+    onIdentify: () -> Unit,
+    onEditImages: () -> Unit,
     onAction: (ShowAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -362,6 +419,14 @@ private fun ShowScreenLayout(
                                             )
                                     )
                                 }
+                                if (isAdministrator) {
+                                    Button(onClick = onIdentify) {
+                                        Text(text = "Identify")
+                                    }
+                                    Button(onClick = onEditImages) {
+                                        Text(text = "Edit Images")
+                                    }
+                                }
                                 if (show.isDownloaded()) {
                                     Button(
                                         onClick = {
@@ -455,6 +520,9 @@ private fun ShowScreenLayoutPreview() {
     FindroidTheme {
         ShowScreenLayout(
             state = ShowState(show = dummyShow, nextUp = dummyEpisode),
+            isAdministrator = false,
+            onIdentify = {},
+            onEditImages = {},
             onAction = {},
             onDownloaderAction = {},
         )

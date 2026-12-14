@@ -10,6 +10,9 @@ import com.vdc.tv.models.FindroidSeason
 import com.vdc.tv.models.FindroidSegment
 import com.vdc.tv.models.FindroidShow
 import com.vdc.tv.models.FindroidSource
+import com.vdc.tv.models.ItemImageInfo
+import com.vdc.tv.models.RemoteImageInfo
+import com.vdc.tv.models.RemoteMetadataResult
 import com.vdc.tv.models.RemoteSubtitleDto
 import com.vdc.tv.models.SortBy
 import com.vdc.tv.models.SortOrder
@@ -133,6 +136,47 @@ interface JellyfinRepository {
     suspend fun searchRemoteSubtitles(itemId: UUID, language: String? = null): List<RemoteSubtitleDto>
 
     suspend fun downloadRemoteSubtitle(itemId: UUID, remoteSubtitleId: String): Boolean
+
+    /** True when the signed-in Jellyfin user may change metadata and images. */
+    suspend fun isCurrentUserAdministrator(): Boolean
+
+    /** Searches the server's enabled remote metadata providers for [itemId]. */
+    suspend fun searchRemoteMetadata(
+        itemId: UUID,
+        itemType: String,
+        name: String,
+        year: Int?,
+        providerIds: Map<String, String> = emptyMap(),
+    ): List<RemoteMetadataResult>
+
+    /** Applies one remote metadata search result to [itemId] on the server. */
+    suspend fun applyRemoteMetadata(
+        itemId: UUID,
+        result: RemoteMetadataResult,
+        replaceAllMetadata: Boolean = true,
+        replaceAllImages: Boolean = true,
+    ): Boolean
+
+    /** Lists the images that currently exist on the server for [itemId]. */
+    suspend fun getItemImages(itemId: UUID): List<ItemImageInfo>
+
+    /** Deletes one image slot from the server. */
+    suspend fun deleteItemImage(itemId: UUID, imageType: String, imageIndex: Int): Boolean
+
+    /** Searches the server's remote image providers. */
+    suspend fun getRemoteImages(
+        itemId: UUID,
+        imageType: String,
+        includeAllLanguages: Boolean = false,
+    ): List<RemoteImageInfo>
+
+    /** Downloads a remote image to the server and stores it on [itemId]. */
+    suspend fun downloadRemoteImage(
+        itemId: UUID,
+        imageType: String,
+        imageUrl: String,
+        providerName: String?,
+    ): Boolean
 
     fun getUserId(): UUID
 

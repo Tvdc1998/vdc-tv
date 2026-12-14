@@ -1,0 +1,1098 @@
+{
+  "categories": [
+    {
+      "id": "Avatar_ The Last Airbender",
+      "name": "Avatar: The Last Airbender",
+      "avatars": [
+        {
+          "name": "Aang",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Aang.PNG"
+        },
+        {
+          "name": "Appa",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Appa.PNG"
+        },
+        {
+          "name": "Azula",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Azula.PNG"
+        },
+        {
+          "name": "Iroh",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Iroh.PNG"
+        },
+        {
+          "name": "Katara",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Katara.PNG"
+        },
+        {
+          "name": "Mai",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Mai.PNG"
+        },
+        {
+          "name": "Momo",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Momo.PNG"
+        },
+        {
+          "name": "Sokka",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Sokka.PNG"
+        },
+        {
+          "name": "Toph",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Toph.PNG"
+        },
+        {
+          "name": "Ty Lee",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Ty%20Lee.PNG"
+        },
+        {
+          "name": "Yue",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Yue.PNG"
+        },
+        {
+          "name": "Zuko",
+          "url": "./avatars/Avatar_%20The%20Last%20Airbender/Zuko.PNG"
+        }
+      ]
+    },
+    {
+      "id": "Classic animation",
+      "name": "Classic animation",
+      "avatars": [
+        {
+          "name": "aladdin",
+          "url": "./avatars/Classic%20animation/aladdin.JPG"
+        },
+        {
+          "name": "alice",
+          "url": "./avatars/Classic%20animation/alice.JPG"
+        },
+        {
+          "name": "ariel",
+          "url": "./avatars/Classic%20animation/ariel.JPG"
+        },
+        {
+          "name": "aurora",
+          "url": "./avatars/Classic%20animation/aurora.JPG"
+        },
+        {
+          "name": "baloo",
+          "url": "./avatars/Classic%20animation/baloo.JPG"
+        },
+        {
+          "name": "bambi",
+          "url": "./avatars/Classic%20animation/bambi.JPG"
+        },
+        {
+          "name": "beast",
+          "url": "./avatars/Classic%20animation/beast.JPG"
+        },
+        {
+          "name": "belle",
+          "url": "./avatars/Classic%20animation/belle.JPG"
+        },
+        {
+          "name": "copper",
+          "url": "./avatars/Classic%20animation/copper.JPG"
+        },
+        {
+          "name": "daisy",
+          "url": "./avatars/Classic%20animation/daisy.JPG"
+        },
+        {
+          "name": "donald",
+          "url": "./avatars/Classic%20animation/donald.JPG"
+        },
+        {
+          "name": "eric",
+          "url": "./avatars/Classic%20animation/eric.JPG"
+        },
+        {
+          "name": "fairygodmother",
+          "url": "./avatars/Classic%20animation/fairygodmother.JPG"
+        },
+        {
+          "name": "fauma",
+          "url": "./avatars/Classic%20animation/fauma.JPG"
+        },
+        {
+          "name": "flora",
+          "url": "./avatars/Classic%20animation/flora.JPG"
+        },
+        {
+          "name": "genie",
+          "url": "./avatars/Classic%20animation/genie.JPG"
+        },
+        {
+          "name": "goofy",
+          "url": "./avatars/Classic%20animation/goofy.JPG"
+        },
+        {
+          "name": "jasmine",
+          "url": "./avatars/Classic%20animation/jasmine.JPG"
+        },
+        {
+          "name": "jiminycricket",
+          "url": "./avatars/Classic%20animation/jiminycricket.JPG"
+        },
+        {
+          "name": "jose",
+          "url": "./avatars/Classic%20animation/jose.JPG"
+        },
+        {
+          "name": "lady",
+          "url": "./avatars/Classic%20animation/lady.JPG"
+        },
+        {
+          "name": "marie",
+          "url": "./avatars/Classic%20animation/marie.JPG"
+        },
+        {
+          "name": "mickey",
+          "url": "./avatars/Classic%20animation/mickey.JPG"
+        },
+        {
+          "name": "mowgli",
+          "url": "./avatars/Classic%20animation/mowgli.JPG"
+        },
+        {
+          "name": "pinocchio",
+          "url": "./avatars/Classic%20animation/pinocchio.JPG"
+        },
+        {
+          "name": "pluto",
+          "url": "./avatars/Classic%20animation/pluto.JPG"
+        },
+        {
+          "name": "pooh",
+          "url": "./avatars/Classic%20animation/pooh.JPG"
+        },
+        {
+          "name": "robinhood",
+          "url": "./avatars/Classic%20animation/robinhood.JPG"
+        },
+        {
+          "name": "thumper",
+          "url": "./avatars/Classic%20animation/thumper.JPG"
+        },
+        {
+          "name": "todd",
+          "url": "./avatars/Classic%20animation/todd.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Harry Potter",
+      "name": "Harry Potter",
+      "avatars": [
+        {
+          "name": "Albus Dumbledore",
+          "url": "./avatars/Harry%20Potter/Albus%20Dumbledore.JPG"
+        },
+        {
+          "name": "Bellatrix Lestrange",
+          "url": "./avatars/Harry%20Potter/Bellatrix%20Lestrange.JPG"
+        },
+        {
+          "name": "Dobby",
+          "url": "./avatars/Harry%20Potter/Dobby.JPG"
+        },
+        {
+          "name": "Ginny Weasley",
+          "url": "./avatars/Harry%20Potter/Ginny%20Weasley.JPG"
+        },
+        {
+          "name": "Harry Potter",
+          "url": "./avatars/Harry%20Potter/Harry%20Potter.JPG"
+        },
+        {
+          "name": "Hermione Granger",
+          "url": "./avatars/Harry%20Potter/Hermione%20Granger.JPG"
+        },
+        {
+          "name": "Lord Voldemort",
+          "url": "./avatars/Harry%20Potter/Lord%20Voldemort.JPG"
+        },
+        {
+          "name": "Luna Lovegood",
+          "url": "./avatars/Harry%20Potter/Luna%20Lovegood.JPG"
+        },
+        {
+          "name": "Neville Longbottom",
+          "url": "./avatars/Harry%20Potter/Neville%20Longbottom.JPG"
+        },
+        {
+          "name": "Professor McGonagall",
+          "url": "./avatars/Harry%20Potter/Professor%20McGonagall.JPG"
+        },
+        {
+          "name": "Ron Weasley",
+          "url": "./avatars/Harry%20Potter/Ron%20Weasley.JPG"
+        },
+        {
+          "name": "Rubeus Hagrid",
+          "url": "./avatars/Harry%20Potter/Rubeus%20Hagrid.JPG"
+        },
+        {
+          "name": "Severus Snape",
+          "url": "./avatars/Harry%20Potter/Severus%20Snape.JPG"
+        },
+        {
+          "name": "Sirius Black",
+          "url": "./avatars/Harry%20Potter/Sirius%20Black.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Invincible",
+      "name": "Invincible",
+      "avatars": [
+        {
+          "name": "Amber",
+          "url": "./avatars/Invincible/Amber.PNG"
+        },
+        {
+          "name": "Atom Eve",
+          "url": "./avatars/Invincible/Atom%20Eve.PNG"
+        },
+        {
+          "name": "Black Samson",
+          "url": "./avatars/Invincible/Black%20Samson.PNG"
+        },
+        {
+          "name": "Cecil Stedman",
+          "url": "./avatars/Invincible/Cecil%20Stedman.PNG"
+        },
+        {
+          "name": "Debbie Grayson",
+          "url": "./avatars/Invincible/Debbie%20Grayson.PNG"
+        },
+        {
+          "name": "Invincible",
+          "url": "./avatars/Invincible/Invincible.PNG"
+        },
+        {
+          "name": "Monster Girl",
+          "url": "./avatars/Invincible/Monster%20Girl.PNG"
+        },
+        {
+          "name": "Omni Man",
+          "url": "./avatars/Invincible/Omni-Man.PNG"
+        },
+        {
+          "name": "Rex Splode",
+          "url": "./avatars/Invincible/Rex%20Splode.PNG"
+        },
+        {
+          "name": "Robot",
+          "url": "./avatars/Invincible/Robot.PNG"
+        }
+      ]
+    },
+    {
+      "id": "Kids",
+      "name": "Kids",
+      "avatars": [
+        {
+          "name": "anna",
+          "url": "./avatars/Kids/anna.JPG"
+        },
+        {
+          "name": "baymax",
+          "url": "./avatars/Kids/baymax.JPG"
+        },
+        {
+          "name": "bingo",
+          "url": "./avatars/Kids/bingo.JPG"
+        },
+        {
+          "name": "bolt",
+          "url": "./avatars/Kids/bolt.JPG"
+        },
+        {
+          "name": "cruella",
+          "url": "./avatars/Kids/cruella.JPG"
+        },
+        {
+          "name": "elsa",
+          "url": "./avatars/Kids/elsa.JPG"
+        },
+        {
+          "name": "flynn",
+          "url": "./avatars/Kids/flynn.JPG"
+        },
+        {
+          "name": "gothel",
+          "url": "./avatars/Kids/gothel.JPG"
+        },
+        {
+          "name": "hades",
+          "url": "./avatars/Kids/hades.JPG"
+        },
+        {
+          "name": "hercules",
+          "url": "./avatars/Kids/hercules.JPG"
+        },
+        {
+          "name": "hiro",
+          "url": "./avatars/Kids/hiro.JPG"
+        },
+        {
+          "name": "judy",
+          "url": "./avatars/Kids/judy.JPG"
+        },
+        {
+          "name": "kion",
+          "url": "./avatars/Kids/kion.JPG"
+        },
+        {
+          "name": "lilo",
+          "url": "./avatars/Kids/lilo.JPG"
+        },
+        {
+          "name": "maui",
+          "url": "./avatars/Kids/maui.JPG"
+        },
+        {
+          "name": "moana",
+          "url": "./avatars/Kids/moana.JPG"
+        },
+        {
+          "name": "nancy",
+          "url": "./avatars/Kids/nancy.JPG"
+        },
+        {
+          "name": "nick wilde",
+          "url": "./avatars/Kids/nick_wilde.JPG"
+        },
+        {
+          "name": "olaf",
+          "url": "./avatars/Kids/olaf.JPG"
+        },
+        {
+          "name": "oswald",
+          "url": "./avatars/Kids/oswald.JPG"
+        },
+        {
+          "name": "pascal",
+          "url": "./avatars/Kids/pascal.JPG"
+        },
+        {
+          "name": "pua",
+          "url": "./avatars/Kids/pua.JPG"
+        },
+        {
+          "name": "pumbaa",
+          "url": "./avatars/Kids/pumbaa.JPG"
+        },
+        {
+          "name": "ralph",
+          "url": "./avatars/Kids/ralph.JPG"
+        },
+        {
+          "name": "repunzel",
+          "url": "./avatars/Kids/repunzel.JPG"
+        },
+        {
+          "name": "rolly",
+          "url": "./avatars/Kids/rolly.JPG"
+        },
+        {
+          "name": "stitch",
+          "url": "./avatars/Kids/stitch.JPG"
+        },
+        {
+          "name": "tiana",
+          "url": "./avatars/Kids/tiana.JPG"
+        },
+        {
+          "name": "timon",
+          "url": "./avatars/Kids/timon.JPG"
+        },
+        {
+          "name": "vanellope",
+          "url": "./avatars/Kids/vanellope.JPG"
+        },
+        {
+          "name": "young nala",
+          "url": "./avatars/Kids/young_nala.JPG"
+        },
+        {
+          "name": "young simba",
+          "url": "./avatars/Kids/young_simba.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Marvel",
+      "name": "Marvel",
+      "avatars": [
+        {
+          "name": "Ant Man",
+          "url": "./avatars/Marvel/Ant-Man.JPG"
+        },
+        {
+          "name": "Baron Zemo",
+          "url": "./avatars/Marvel/Baron%20Zemo.JPG"
+        },
+        {
+          "name": "Black Panther",
+          "url": "./avatars/Marvel/Black%20Panther.JPG"
+        },
+        {
+          "name": "Black Widow",
+          "url": "./avatars/Marvel/Black%20Widow.JPG"
+        },
+        {
+          "name": "Bucky",
+          "url": "./avatars/Marvel/Bucky.JPG"
+        },
+        {
+          "name": "Captain Carter",
+          "url": "./avatars/Marvel/Captain%20Carter.JPG"
+        },
+        {
+          "name": "Falcon 2",
+          "url": "./avatars/Marvel/Falcon%202.JPG"
+        },
+        {
+          "name": "Falcon",
+          "url": "./avatars/Marvel/Falcon.JPG"
+        },
+        {
+          "name": "Groot",
+          "url": "./avatars/Marvel/Groot.JPG"
+        },
+        {
+          "name": "Hawkeye",
+          "url": "./avatars/Marvel/Hawkeye.JPG"
+        },
+        {
+          "name": "Hulk",
+          "url": "./avatars/Marvel/Hulk.JPG"
+        },
+        {
+          "name": "Ikaris",
+          "url": "./avatars/Marvel/Ikaris.JPG"
+        },
+        {
+          "name": "Iron Man",
+          "url": "./avatars/Marvel/Iron%20Man.JPG"
+        },
+        {
+          "name": "Kate Bishop",
+          "url": "./avatars/Marvel/Kate%20Bishop.JPG"
+        },
+        {
+          "name": "Loki",
+          "url": "./avatars/Marvel/Loki.JPG"
+        },
+        {
+          "name": "Moon Knight",
+          "url": "./avatars/Marvel/Moon%20Knight.JPG"
+        },
+        {
+          "name": "Rocket",
+          "url": "./avatars/Marvel/Rocket.JPG"
+        },
+        {
+          "name": "Sersi",
+          "url": "./avatars/Marvel/Sersi.JPG"
+        },
+        {
+          "name": "Shang Chi",
+          "url": "./avatars/Marvel/Shang-Chi.JPG"
+        },
+        {
+          "name": "Sharon",
+          "url": "./avatars/Marvel/Sharon.JPG"
+        },
+        {
+          "name": "Thanos",
+          "url": "./avatars/Marvel/Thanos.JPG"
+        },
+        {
+          "name": "Uatu",
+          "url": "./avatars/Marvel/Uatu.JPG"
+        },
+        {
+          "name": "Vision",
+          "url": "./avatars/Marvel/Vision.JPG"
+        },
+        {
+          "name": "Wanda 2",
+          "url": "./avatars/Marvel/Wanda%202.JPG"
+        },
+        {
+          "name": "Wanda",
+          "url": "./avatars/Marvel/Wanda.JPG"
+        },
+        {
+          "name": "Wasp",
+          "url": "./avatars/Marvel/Wasp.JPG"
+        }
+      ]
+    },
+    {
+      "id": "NatGeo",
+      "name": "NatGeo",
+      "avatars": [
+        {
+          "name": "dolphin",
+          "url": "./avatars/NatGeo/dolphin.PNG"
+        },
+        {
+          "name": "elephant",
+          "url": "./avatars/NatGeo/elephant.PNG"
+        },
+        {
+          "name": "leopard cub",
+          "url": "./avatars/NatGeo/leopard_cub.PNG"
+        },
+        {
+          "name": "monkey",
+          "url": "./avatars/NatGeo/monkey.PNG"
+        },
+        {
+          "name": "panda",
+          "url": "./avatars/NatGeo/panda.PNG"
+        },
+        {
+          "name": "penguin",
+          "url": "./avatars/NatGeo/penguin.PNG"
+        },
+        {
+          "name": "shark",
+          "url": "./avatars/NatGeo/shark.PNG"
+        }
+      ]
+    },
+    {
+      "id": "Pixar",
+      "name": "Pixar",
+      "avatars": [
+        {
+          "name": "Alberto",
+          "url": "./avatars/Pixar/Alberto.JPG"
+        },
+        {
+          "name": "Anger",
+          "url": "./avatars/Pixar/Anger.JPG"
+        },
+        {
+          "name": "Arlo",
+          "url": "./avatars/Pixar/Arlo.JPG"
+        },
+        {
+          "name": "Barley",
+          "url": "./avatars/Pixar/Barley.JPG"
+        },
+        {
+          "name": "Boo",
+          "url": "./avatars/Pixar/Boo.JPG"
+        },
+        {
+          "name": "Buzz",
+          "url": "./avatars/Pixar/Buzz.JPG"
+        },
+        {
+          "name": "Carl",
+          "url": "./avatars/Pixar/Carl.JPG"
+        },
+        {
+          "name": "Dante",
+          "url": "./avatars/Pixar/Dante.JPG"
+        },
+        {
+          "name": "Dash",
+          "url": "./avatars/Pixar/Dash.JPG"
+        },
+        {
+          "name": "Disgust",
+          "url": "./avatars/Pixar/Disgust.JPG"
+        },
+        {
+          "name": "Dory",
+          "url": "./avatars/Pixar/Dory.JPG"
+        },
+        {
+          "name": "Doug",
+          "url": "./avatars/Pixar/Doug.JPG"
+        },
+        {
+          "name": "Edna",
+          "url": "./avatars/Pixar/Edna.JPG"
+        },
+        {
+          "name": "Fear",
+          "url": "./avatars/Pixar/Fear.JPG"
+        },
+        {
+          "name": "Flik",
+          "url": "./avatars/Pixar/Flik.JPG"
+        },
+        {
+          "name": "Forky",
+          "url": "./avatars/Pixar/Forky.JPG"
+        },
+        {
+          "name": "Frozone",
+          "url": "./avatars/Pixar/Frozone.JPG"
+        },
+        {
+          "name": "Giulia",
+          "url": "./avatars/Pixar/Giulia.JPG"
+        },
+        {
+          "name": "Ian",
+          "url": "./avatars/Pixar/Ian.JPG"
+        },
+        {
+          "name": "Jakjak",
+          "url": "./avatars/Pixar/Jakjak.JPG"
+        },
+        {
+          "name": "Jessie",
+          "url": "./avatars/Pixar/Jessie.JPG"
+        },
+        {
+          "name": "Joe",
+          "url": "./avatars/Pixar/Joe.JPG"
+        },
+        {
+          "name": "Joy",
+          "url": "./avatars/Pixar/Joy.JPG"
+        },
+        {
+          "name": "Lightning Mcqueen",
+          "url": "./avatars/Pixar/Lightning%20Mcqueen.JPG"
+        },
+        {
+          "name": "Luca",
+          "url": "./avatars/Pixar/Luca.JPG"
+        },
+        {
+          "name": "Mater",
+          "url": "./avatars/Pixar/Mater.JPG"
+        },
+        {
+          "name": "Meilin",
+          "url": "./avatars/Pixar/Meilin.JPG"
+        },
+        {
+          "name": "Merida",
+          "url": "./avatars/Pixar/Merida.JPG"
+        },
+        {
+          "name": "Miguel",
+          "url": "./avatars/Pixar/Miguel.JPG"
+        },
+        {
+          "name": "Mike",
+          "url": "./avatars/Pixar/Mike.JPG"
+        },
+        {
+          "name": "Mr Incredible",
+          "url": "./avatars/Pixar/Mr%20Incredible.JPG"
+        },
+        {
+          "name": "Mrs Incredible",
+          "url": "./avatars/Pixar/Mrs%20Incredible.JPG"
+        },
+        {
+          "name": "Nemo",
+          "url": "./avatars/Pixar/Nemo.JPG"
+        },
+        {
+          "name": "Randall",
+          "url": "./avatars/Pixar/Randall.JPG"
+        },
+        {
+          "name": "Remy",
+          "url": "./avatars/Pixar/Remy.JPG"
+        },
+        {
+          "name": "Russel",
+          "url": "./avatars/Pixar/Russel.JPG"
+        },
+        {
+          "name": "Sadness",
+          "url": "./avatars/Pixar/Sadness.JPG"
+        },
+        {
+          "name": "Sully",
+          "url": "./avatars/Pixar/Sully.JPG"
+        },
+        {
+          "name": "Violet",
+          "url": "./avatars/Pixar/Violet.JPG"
+        },
+        {
+          "name": "Wall e",
+          "url": "./avatars/Pixar/Wall-e.JPG"
+        },
+        {
+          "name": "Woody",
+          "url": "./avatars/Pixar/Woody.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Rick And Morty",
+      "name": "Rick And Morty",
+      "avatars": [
+        {
+          "name": "Beth",
+          "url": "./avatars/Rick%20And%20Morty/Beth.JPG"
+        },
+        {
+          "name": "Evil Morty",
+          "url": "./avatars/Rick%20And%20Morty/Evil%20Morty.JPG"
+        },
+        {
+          "name": "Jerry",
+          "url": "./avatars/Rick%20And%20Morty/Jerry.JPG"
+        },
+        {
+          "name": "Morty",
+          "url": "./avatars/Rick%20And%20Morty/Morty.JPG"
+        },
+        {
+          "name": "Pickle Rick",
+          "url": "./avatars/Rick%20And%20Morty/Pickle%20Rick.JPG"
+        },
+        {
+          "name": "Rick",
+          "url": "./avatars/Rick%20And%20Morty/Rick.JPG"
+        },
+        {
+          "name": "Summer",
+          "url": "./avatars/Rick%20And%20Morty/Summer.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Simpsons",
+      "name": "Simpsons",
+      "avatars": [
+        {
+          "name": "bart",
+          "url": "./avatars/Simpsons/bart.JPG"
+        },
+        {
+          "name": "homer",
+          "url": "./avatars/Simpsons/homer.JPG"
+        },
+        {
+          "name": "Julius",
+          "url": "./avatars/Simpsons/Julius.PNG"
+        },
+        {
+          "name": "Krusty",
+          "url": "./avatars/Simpsons/Krusty.JPG"
+        },
+        {
+          "name": "lisa",
+          "url": "./avatars/Simpsons/lisa.JPG"
+        },
+        {
+          "name": "maggie",
+          "url": "./avatars/Simpsons/maggie.JPG"
+        },
+        {
+          "name": "marge",
+          "url": "./avatars/Simpsons/marge.JPG"
+        },
+        {
+          "name": "Ralph",
+          "url": "./avatars/Simpsons/Ralph.JPG"
+        }
+      ]
+    },
+    {
+      "id": "Star Wars",
+      "name": "Star Wars",
+      "avatars": [
+        {
+          "name": "Ahsoka Trooper",
+          "url": "./avatars/Star%20Wars/Ahsoka%20Trooper.JPG"
+        },
+        {
+          "name": "Ahsoka",
+          "url": "./avatars/Star%20Wars/Ahsoka.JPG"
+        },
+        {
+          "name": "Bb 8",
+          "url": "./avatars/Star%20Wars/Bb-8.JPG"
+        },
+        {
+          "name": "Bo Katan",
+          "url": "./avatars/Star%20Wars/Bo%20Katan.JPG"
+        },
+        {
+          "name": "Boba",
+          "url": "./avatars/Star%20Wars/Boba.JPG"
+        },
+        {
+          "name": "C3po",
+          "url": "./avatars/Star%20Wars/C3po.JPG"
+        },
+        {
+          "name": "Chewie",
+          "url": "./avatars/Star%20Wars/Chewie.JPG"
+        },
+        {
+          "name": "Chopper",
+          "url": "./avatars/Star%20Wars/Chopper.JPG"
+        },
+        {
+          "name": "D 0",
+          "url": "./avatars/Star%20Wars/D-0.JPG"
+        },
+        {
+          "name": "Ezra",
+          "url": "./avatars/Star%20Wars/Ezra.JPG"
+        },
+        {
+          "name": "Fennec",
+          "url": "./avatars/Star%20Wars/Fennec.JPG"
+        },
+        {
+          "name": "FO Stormtrooper",
+          "url": "./avatars/Star%20Wars/FO%20Stormtrooper.JPG"
+        },
+        {
+          "name": "Grogu",
+          "url": "./avatars/Star%20Wars/Grogu.JPG"
+        },
+        {
+          "name": "Hunter",
+          "url": "./avatars/Star%20Wars/Hunter.JPG"
+        },
+        {
+          "name": "Jabba",
+          "url": "./avatars/Star%20Wars/Jabba.JPG"
+        },
+        {
+          "name": "Kylo",
+          "url": "./avatars/Star%20Wars/Kylo.JPG"
+        },
+        {
+          "name": "Mando",
+          "url": "./avatars/Star%20Wars/Mando.JPG"
+        },
+        {
+          "name": "Maul",
+          "url": "./avatars/Star%20Wars/Maul.JPG"
+        },
+        {
+          "name": "Omega",
+          "url": "./avatars/Star%20Wars/Omega.JPG"
+        },
+        {
+          "name": "Porg",
+          "url": "./avatars/Star%20Wars/Porg.JPG"
+        },
+        {
+          "name": "R2d2",
+          "url": "./avatars/Star%20Wars/R2d2.JPG"
+        },
+        {
+          "name": "Rex",
+          "url": "./avatars/Star%20Wars/Rex.JPG"
+        },
+        {
+          "name": "Sabine",
+          "url": "./avatars/Star%20Wars/Sabine.JPG"
+        },
+        {
+          "name": "Vader",
+          "url": "./avatars/Star%20Wars/Vader.JPG"
+        },
+        {
+          "name": "Yoda",
+          "url": "./avatars/Star%20Wars/Yoda.JPG"
+        }
+      ]
+    },
+    {
+      "id": "The Boys",
+      "name": "The Boys",
+      "avatars": [
+        {
+          "name": "A Train",
+          "url": "./avatars/The%20Boys/A-Train.PNG"
+        },
+        {
+          "name": "Annie",
+          "url": "./avatars/The%20Boys/Annie.PNG"
+        },
+        {
+          "name": "Ashley",
+          "url": "./avatars/The%20Boys/Ashley.PNG"
+        },
+        {
+          "name": "Billy Butcher",
+          "url": "./avatars/The%20Boys/Billy%20Butcher.PNG"
+        },
+        {
+          "name": "Black Noir",
+          "url": "./avatars/The%20Boys/Black%20Noir.PNG"
+        },
+        {
+          "name": "Firecracker",
+          "url": "./avatars/The%20Boys/Firecracker.PNG"
+        },
+        {
+          "name": "Frenchie",
+          "url": "./avatars/The%20Boys/Frenchie.PNG"
+        },
+        {
+          "name": "Homelander",
+          "url": "./avatars/The%20Boys/Homelander.PNG"
+        },
+        {
+          "name": "Hughie Campbell",
+          "url": "./avatars/The%20Boys/Hughie%20Campbell.PNG"
+        },
+        {
+          "name": "Kimiko",
+          "url": "./avatars/The%20Boys/Kimiko.PNG"
+        },
+        {
+          "name": "Mothers Milk",
+          "url": "./avatars/The%20Boys/Mothers%20Milk.PNG"
+        },
+        {
+          "name": "Sister Sage",
+          "url": "./avatars/The%20Boys/Sister%20Sage.PNG"
+        },
+        {
+          "name": "Soldier Boy",
+          "url": "./avatars/The%20Boys/Soldier%20Boy.PNG"
+        },
+        {
+          "name": "The Deep",
+          "url": "./avatars/The%20Boys/The%20Deep.PNG"
+        }
+      ]
+    },
+    {
+      "id": "TV disney",
+      "name": "TV disney",
+      "avatars": [
+        {
+          "name": "addison",
+          "url": "./avatars/TV%20disney/addison.JPG"
+        },
+        {
+          "name": "ally",
+          "url": "./avatars/TV%20disney/ally.JPG"
+        },
+        {
+          "name": "bia",
+          "url": "./avatars/TV%20disney/bia.JPG"
+        },
+        {
+          "name": "candace",
+          "url": "./avatars/TV%20disney/candace.JPG"
+        },
+        {
+          "name": "carlos",
+          "url": "./avatars/TV%20disney/carlos.JPG"
+        },
+        {
+          "name": "demi",
+          "url": "./avatars/TV%20disney/demi.JPG"
+        },
+        {
+          "name": "dipper",
+          "url": "./avatars/TV%20disney/dipper.JPG"
+        },
+        {
+          "name": "doofenschmirtz",
+          "url": "./avatars/TV%20disney/doofenschmirtz.JPG"
+        },
+        {
+          "name": "evie",
+          "url": "./avatars/TV%20disney/evie.JPG"
+        },
+        {
+          "name": "ferb",
+          "url": "./avatars/TV%20disney/ferb.JPG"
+        },
+        {
+          "name": "gabriella",
+          "url": "./avatars/TV%20disney/gabriella.JPG"
+        },
+        {
+          "name": "hannahmontana",
+          "url": "./avatars/TV%20disney/hannahmontana.JPG"
+        },
+        {
+          "name": "jay",
+          "url": "./avatars/TV%20disney/jay.JPG"
+        },
+        {
+          "name": "kccooper",
+          "url": "./avatars/TV%20disney/kccooper.JPG"
+        },
+        {
+          "name": "kimpossible",
+          "url": "./avatars/TV%20disney/kimpossible.JPG"
+        },
+        {
+          "name": "lizzie",
+          "url": "./avatars/TV%20disney/lizzie.JPG"
+        },
+        {
+          "name": "luna",
+          "url": "./avatars/TV%20disney/luna.JPG"
+        },
+        {
+          "name": "mabel",
+          "url": "./avatars/TV%20disney/mabel.JPG"
+        },
+        {
+          "name": "mal",
+          "url": "./avatars/TV%20disney/mal.JPG"
+        },
+        {
+          "name": "nickjonas",
+          "url": "./avatars/TV%20disney/nickjonas.JPG"
+        },
+        {
+          "name": "perry",
+          "url": "./avatars/TV%20disney/perry.JPG"
+        },
+        {
+          "name": "phineas",
+          "url": "./avatars/TV%20disney/phineas.JPG"
+        },
+        {
+          "name": "raven",
+          "url": "./avatars/TV%20disney/raven.JPG"
+        },
+        {
+          "name": "sharpay",
+          "url": "./avatars/TV%20disney/sharpay.JPG"
+        },
+        {
+          "name": "troy",
+          "url": "./avatars/TV%20disney/troy.JPG"
+        },
+        {
+          "name": "uma",
+          "url": "./avatars/TV%20disney/uma.JPG"
+        },
+        {
+          "name": "violetta",
+          "url": "./avatars/TV%20disney/violetta.JPG"
+        },
+        {
+          "name": "zed",
+          "url": "./avatars/TV%20disney/zed.JPG"
+        }
+      ]
+    }
+  ]
+}

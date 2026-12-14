@@ -42,6 +42,10 @@ import com.vdc.tv.core.presentation.downloader.DownloaderState
 import com.vdc.tv.core.presentation.downloader.DownloaderViewModel
 import com.vdc.tv.core.presentation.dummy.dummyMovie
 import com.vdc.tv.core.presentation.dummy.dummyVideoMetadata
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.IdentifyDialog
+import com.vdc.tv.film.presentation.manage.MediaManageButtons
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.film.presentation.movie.MovieAction
 import com.vdc.tv.film.presentation.movie.MovieState
 import com.vdc.tv.film.presentation.movie.MovieViewModel
@@ -73,6 +77,7 @@ fun MovieScreen(
     navigateToPerson: (personId: UUID) -> Unit,
     viewModel: MovieViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -80,8 +85,13 @@ fun MovieScreen(
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
+    val manageState by manageViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadMovie(movieId = movieId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadMovie(movieId = movieId)
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -119,6 +129,22 @@ fun MovieScreen(
     MovieScreenLayout(
         state = state,
         downloaderState = downloaderState,
+        isAdministrator = manageState.isAdministrator,
+        onIdentify = {
+            state.movie?.let { movie ->
+                manageViewModel.openIdentify(
+                    itemId = movie.id,
+                    itemType = "Movie",
+                    title = movie.name,
+                    year = movie.productionYear,
+                )
+            }
+        },
+        onEditImages = {
+            state.movie?.let { movie ->
+                manageViewModel.openEditImages(itemId = movie.id, itemName = movie.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is MovieAction.Play -> {
@@ -144,12 +170,44 @@ fun MovieScreen(
         },
         onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
+
+    manageState.identify?.let { dialogState ->
+        IdentifyDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeIdentify() },
+            onTitleChange = manageViewModel::setIdentifyTitle,
+            onYearChange = manageViewModel::setIdentifyYear,
+            onTmdbIdChange = manageViewModel::setIdentifyTmdbId,
+            onImdbIdChange = manageViewModel::setIdentifyImdbId,
+            onTvdbIdChange = manageViewModel::setIdentifyTvdbId,
+            onReplaceAllMetadataChange = manageViewModel::setReplaceAllMetadata,
+            onReplaceAllImagesChange = manageViewModel::setReplaceAllImages,
+            onSearch = manageViewModel::searchIdentify,
+            onApply = manageViewModel::applyIdentify,
+        )
+    }
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
 private fun MovieScreenLayout(
     state: MovieState,
     downloaderState: DownloaderState,
+    isAdministrator: Boolean,
+    onIdentify: () -> Unit,
+    onEditImages: () -> Unit,
     onAction: (MovieAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -266,6 +324,14 @@ private fun MovieScreenLayout(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (isAdministrator) {
+                        Spacer(Modifier.height(MaterialTheme.spacings.small))
+                        MediaManageButtons(
+                            showIdentify = true,
+                            onIdentify = onIdentify,
+                            onEditImages = onEditImages,
+                        )
+                    }
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
                     if (state.displayExtraInfo && state.videoMetadata != null) {
                         ExtraInfoText(videoMetadata = state.videoMetadata!!)
@@ -309,6 +375,9 @@ private fun EpisodeScreenLayoutPreview() {
         MovieScreenLayout(
             state = MovieState(movie = dummyMovie, videoMetadata = dummyVideoMetadata),
             downloaderState = DownloaderState(),
+            isAdministrator = false,
+            onIdentify = {},
+            onEditImages = {},
             onAction = {},
             onDownloaderAction = {},
         )

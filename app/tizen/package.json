@@ -1,0 +1,25 @@
+{
+  "name": "vdc-tv-tizen",
+  "private": true,
+  "version": "1.0.0",
+  "description": "VDC TV - Samsung Tizen web app for Jellyfin",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/sync-avatars.mjs",
+    "build": "vite build",
+    "sync-avatars": "node scripts/sync-avatars.mjs",
+    "preview": "vite preview --host",
+    "tizen": "node scripts/tizen-package.mjs",
+    "tizen:verify": "node scripts/tizen-package.mjs --verify-only",
+    "sync:tizen": "node scripts/sync-tizen.mjs"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.17"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-legacy": "^5.4.3",
+    "terser": "^5.51.4",
+    "vite": "^5.4.10"
+  }
+}

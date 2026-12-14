@@ -32,8 +32,9 @@ android {
             .map { it as com.android.build.gradle.internal.api.BaseVariantOutputImpl }
             .forEach { output ->
                 if (variant.buildType.name == "release") {
+                    val abi = output.getFilter("ABI") ?: "universal"
                     val outputFileName =
-                        "VdC-TV-v${variant.versionName}-${variant.flavorName}-${output.getFilter("ABI")}.apk"
+                        "VdC-TV-v${variant.versionName}-${variant.flavorName}-${abi}.apk"
                     output.outputFileName = outputFileName
                 }
             }
@@ -44,6 +45,7 @@ android {
         named("release") {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -52,6 +54,7 @@ android {
         register("staging") {
             initWith(getByName("release"))
             applicationIdSuffix = ".staging"
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -75,6 +78,7 @@ android {
 
             reset()
             include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
         }
     }
 

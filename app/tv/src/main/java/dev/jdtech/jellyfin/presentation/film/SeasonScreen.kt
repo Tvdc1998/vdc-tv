@@ -34,6 +34,8 @@ import com.vdc.tv.core.presentation.downloader.DownloaderEvent
 import com.vdc.tv.core.presentation.downloader.DownloaderViewModel
 import com.vdc.tv.core.presentation.dummy.dummyEpisodes
 import com.vdc.tv.core.presentation.dummy.dummySeason
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.film.presentation.season.SeasonAction
 import com.vdc.tv.film.presentation.season.SeasonState
 import com.vdc.tv.film.presentation.season.SeasonViewModel
@@ -51,10 +53,16 @@ fun SeasonScreen(
     navigateToPlayer: (itemId: UUID) -> Unit,
     viewModel: SeasonViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val manageState by manageViewModel.state.collectAsState()
 
     LaunchedEffect(true) { viewModel.loadSeason(seasonId = seasonId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadSeason(seasonId = seasonId)
+    }
 
     LaunchedEffect(state.season) {
         state.season?.let { season -> downloaderViewModel.update(season) }
@@ -71,6 +79,12 @@ fun SeasonScreen(
 
     SeasonScreenLayout(
         state = state,
+        isAdministrator = manageState.isAdministrator,
+        onEditImages = {
+            state.season?.let { season ->
+                manageViewModel.openEditImages(itemId = season.id, itemName = season.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is SeasonAction.NavigateToItem -> navigateToPlayer(action.item.id)
@@ -80,11 +94,27 @@ fun SeasonScreen(
         },
         onDownloaderAction = { action -> downloaderViewModel.onAction(action) }
     )
+
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
 private fun SeasonScreenLayout(
     state: SeasonState,
+    isAdministrator: Boolean,
+    onEditImages: () -> Unit,
     onAction: (SeasonAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -111,6 +141,11 @@ private fun SeasonScreenLayout(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(text = stringResource(id = CoreR.string.play))
+                        }
+                        if (isAdministrator) {
+                            Button(onClick = onEditImages) {
+                                Text(text = "Edit Images")
+                            }
                         }
                         if (season.isDownloaded()) {
                             Button(
@@ -155,6 +190,8 @@ private fun SeasonScreenLayoutPreview() {
     FindroidTheme {
         SeasonScreenLayout(
             state = SeasonState(season = dummySeason, episodes = dummyEpisodes),
+            isAdministrator = false,
+            onEditImages = {},
             onAction = {},
             onDownloaderAction = {},
         )

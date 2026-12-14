@@ -13,6 +13,9 @@ import com.vdc.tv.models.FindroidSeason
 import com.vdc.tv.models.FindroidSegment
 import com.vdc.tv.models.FindroidShow
 import com.vdc.tv.models.FindroidSource
+import com.vdc.tv.models.ItemImageInfo
+import com.vdc.tv.models.RemoteImageInfo
+import com.vdc.tv.models.RemoteMetadataResult
 import com.vdc.tv.models.RemoteSubtitleDto
 import com.vdc.tv.models.SortBy
 import com.vdc.tv.models.SortOrder
@@ -471,6 +474,44 @@ class JellyfinRepositoryOfflineImpl(
     override suspend fun downloadRemoteSubtitle(itemId: UUID, remoteSubtitleId: String): Boolean {
         return false
     }
+
+    override suspend fun isCurrentUserAdministrator(): Boolean = false
+
+    override suspend fun searchRemoteMetadata(
+        itemId: UUID,
+        itemType: String,
+        name: String,
+        year: Int?,
+        providerIds: Map<String, String>,
+    ): List<RemoteMetadataResult> = emptyList()
+
+    override suspend fun applyRemoteMetadata(
+        itemId: UUID,
+        result: RemoteMetadataResult,
+        replaceAllMetadata: Boolean,
+        replaceAllImages: Boolean,
+    ): Boolean = false
+
+    override suspend fun getItemImages(itemId: UUID): List<ItemImageInfo> = emptyList()
+
+    override suspend fun deleteItemImage(
+        itemId: UUID,
+        imageType: String,
+        imageIndex: Int,
+    ): Boolean = false
+
+    override suspend fun getRemoteImages(
+        itemId: UUID,
+        imageType: String,
+        includeAllLanguages: Boolean,
+    ): List<RemoteImageInfo> = emptyList()
+
+    override suspend fun downloadRemoteImage(
+        itemId: UUID,
+        imageType: String,
+        imageUrl: String,
+        providerName: String?,
+    ): Boolean = false
 
     override fun getUserId(): UUID {
         return jellyfinApi.userId!!

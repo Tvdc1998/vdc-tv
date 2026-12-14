@@ -47,6 +47,9 @@ import com.vdc.tv.core.presentation.dummy.dummyVideoMetadata
 import com.vdc.tv.film.presentation.episode.EpisodeAction
 import com.vdc.tv.film.presentation.episode.EpisodeState
 import com.vdc.tv.film.presentation.episode.EpisodeViewModel
+import com.vdc.tv.film.presentation.manage.EditImagesDialog
+import com.vdc.tv.film.presentation.manage.MediaManageButtons
+import com.vdc.tv.film.presentation.manage.MediaManageViewModel
 import com.vdc.tv.presentation.film.components.ActorsRow
 import com.vdc.tv.presentation.film.components.ExtraInfoText
 import com.vdc.tv.presentation.film.components.ItemButtonsBar
@@ -72,14 +75,20 @@ fun EpisodeScreen(
     navigateToSeason: (seasonId: UUID) -> Unit,
     viewModel: EpisodeViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
+    manageViewModel: MediaManageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val isOfflineMode = LocalOfflineMode.current
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
+    val manageState by manageViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadEpisode(episodeId = episodeId) }
+    LaunchedEffect(true) { manageViewModel.refreshAdministrator() }
+    LaunchedEffect(manageState.dataVersion) {
+        if (manageState.dataVersion > 0) viewModel.loadEpisode(episodeId = episodeId)
+    }
 
     LaunchedEffect(state.episode) {
         state.episode?.let { episode -> downloaderViewModel.update(episode) }
@@ -103,6 +112,12 @@ fun EpisodeScreen(
     EpisodeScreenLayout(
         state = state,
         downloaderState = downloaderState,
+        isAdministrator = manageState.isAdministrator,
+        onEditImages = {
+            state.episode?.let { episode ->
+                manageViewModel.openEditImages(itemId = episode.id, itemName = episode.name)
+            }
+        },
         onAction = { action ->
             when (action) {
                 is EpisodeAction.Play -> {
@@ -122,12 +137,28 @@ fun EpisodeScreen(
         },
         onDownloaderAction = { action -> downloaderViewModel.onAction(action) },
     )
+
+    manageState.images?.let { dialogState ->
+        EditImagesDialog(
+            state = dialogState,
+            onDismiss = { manageViewModel.closeEditImages() },
+            onRetryCurrent = manageViewModel::retryCurrentImages,
+            onDeleteImage = manageViewModel::deleteCurrentImage,
+            onOpenPicker = manageViewModel::openImagePicker,
+            onClosePicker = manageViewModel::closeImagePicker,
+            onSelectType = manageViewModel::selectImageType,
+            onIncludeAllLanguagesChange = manageViewModel::setIncludeAllLanguages,
+            onDownload = manageViewModel::downloadRemoteImage,
+        )
+    }
 }
 
 @Composable
 private fun EpisodeScreenLayout(
     state: EpisodeState,
     downloaderState: DownloaderState,
+    isAdministrator: Boolean,
+    onEditImages: () -> Unit,
     onAction: (EpisodeAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -249,6 +280,14 @@ private fun EpisodeScreenLayout(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (isAdministrator) {
+                        Spacer(Modifier.height(MaterialTheme.spacings.small))
+                        MediaManageButtons(
+                            showIdentify = false,
+                            onIdentify = {},
+                            onEditImages = onEditImages,
+                        )
+                    }
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
                     if (state.displayExtraInfo && state.videoMetadata != null) {
                         ExtraInfoText(videoMetadata = state.videoMetadata!!)
@@ -309,6 +348,8 @@ private fun EpisodeScreenLayoutPreview() {
         EpisodeScreenLayout(
             state = EpisodeState(episode = dummyEpisode, videoMetadata = dummyVideoMetadata),
             downloaderState = DownloaderState(),
+            isAdministrator = false,
+            onEditImages = {},
             onAction = {},
             onDownloaderAction = {},
         )
