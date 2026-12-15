@@ -10,25 +10,24 @@ import { jellyfinClientFor, allMovies, allMusicVideos, allSeries, findSourceConf
 import { buildCatchupUrl } from '../../data/epg.js';
 import { normalizeJellyfinItem } from '../../api/jellyfin.js';
 import { SubtitleService, SUBTITLE_LANGUAGES, cuesToVtt, normalizeSubtitleLanguage, parseSubtitle, saveSubtitle, loadSavedSubtitle } from '../../api/subtitles.js';
-import { KEY, isBackEvent, isEnterEvent, keyCode } from '../../core/keys.js';
+import { KEY, isBackEvent, isEnterEvent, isMediaKey, isPlayPauseKey, keyCode } from '../../core/keys.js';
 import { focusManager } from '../../core/focus.js';
 import { router } from '../../core/router.js';
 import {
   getAudioPreference,
   getSources,
+  isFavorite as dbIsFavorite,
   normalizeAudioLanguage,
   prefs,
   saveAudioPreference,
   saveHistory,
+  toggleFavorite as dbToggleFavorite,
 } from '../../core/storage.js';
-import { clamp, clear, formatClock, formatTime, h } from '../../core/util.js';
+import { clamp, clear, formatTime, h } from '../../core/util.js';
 import {
   closeTopModal,
-  confirmDialog,
   icon,
   isModalOpen,
-  loadingView,
-  showModal,
   showToast,
 } from '../components.js';
 import { SubtitleRenderer } from '../../player/subtitleRenderer.js';
@@ -37,6 +36,180 @@ import { loadCatalog } from '../../state.js';
 
 const SAVE_INTERVAL_MS = 5000;
 const REPORT_INTERVAL_MS = 10000;
+
+const SUBTITLE_CODEC_LABELS = {
+  subrip: 'SRT',
+  srt: 'SRT',
+  ass: 'ASS',
+  ssa: 'SSA',
+  vtt: 'VTT',
+  webvtt: 'VTT',
+  pgssub: 'PGS',
+  pgs: 'PGS',
+  dvdsub: 'DVD',
+  dvbsub: 'DVB',
+  vobsub: 'VOBSUB',
+  mov_text: 'TX3G',
+  microdvd: 'SUB',
+  subviewer: 'SUB',
+  sami: 'SMI',
+  ttml: 'TTML',
+  eia_608: 'CC',
+};
+
+const LANGUAGE_NAMES = {
+  en: 'English', eng: 'English',
+  nl: 'Dutch', dut: 'Dutch', nld: 'Dutch',
+  fr: 'French', fre: 'French', fra: 'French',
+  de: 'German', ger: 'German', deu: 'German',
+  es: 'Spanish', spa: 'Spanish',
+  it: 'Italian', ita: 'Italian',
+  pt: 'Portuguese', por: 'Portuguese',
+  ru: 'Russian', rus: 'Russian',
+  ja: 'Japanese', jpn: 'Japanese',
+  ko: 'Korean', kor: 'Korean',
+  zh: 'Chinese', chi: 'Chinese', zho: 'Chinese',
+  ar: 'Arabic', ara: 'Arabic',
+  pl: 'Polish', pol: 'Polish',
+  sv: 'Swedish', swe: 'Swedish',
+  no: 'Norwegian', nor: 'Norwegian', nb: 'Norwegian',
+  da: 'Danish', dan: 'Danish',
+  fi: 'Finnish', fin: 'Finnish',
+  cs: 'Czech', cze: 'Czech', ces: 'Czech',
+  hu: 'Hungarian', hun: 'Hungarian',
+  tr: 'Turkish', tur: 'Turkish',
+  el: 'Greek', gre: 'Greek', ell: 'Greek',
+  he: 'Hebrew', heb: 'Hebrew',
+  hi: 'Hindi', hin: 'Hindi',
+  uk: 'Ukrainian', ukr: 'Ukrainian',
+  ro: 'Romanian', rum: 'Romanian', ron: 'Romanian',
+  bg: 'Bulgarian', bul: 'Bulgarian',
+  hr: 'Croatian', hrv: 'Croatian',
+  sr: 'Serbian', srp: 'Serbian',
+  sk: 'Slovak', slk: 'Slovak',
+  sl: 'Slovenian', slv: 'Slovenian',
+  et: 'Estonian', est: 'Estonian',
+  lv: 'Latvian', lav: 'Latvian',
+  lt: 'Lithuanian', lit: 'Lithuanian',
+  is: 'Icelandic', ice: 'Icelandic', isl: 'Icelandic',
+  th: 'Thai', tha: 'Thai',
+  vi: 'Vietnamese', vie: 'Vietnamese',
+  id: 'Indonesian', ind: 'Indonesian',
+  ms: 'Malay', may: 'Malay', msa: 'Malay',
+  tl: 'Tagalog', tgl: 'Tagalog', fil: 'Filipino',
+  bn: 'Bengali', ben: 'Bengali',
+  ta: 'Tamil', tam: 'Tamil',
+  te: 'Telugu', tel: 'Telugu',
+  ur: 'Urdu', urd: 'Urdu',
+  fa: 'Persian', per: 'Persian', fas: 'Persian',
+};
+
+const HIDDEN_NATIVE_AUDIO_CODECS = new Set(['dts', 'truehd', 'mlp', 'dca']);
+const HIDDEN_NATIVE_TEXT_CODECS = new Set(['pgssub', 'pgs', 'dvdsub', 'dvbsub', 'vobsub', 'hdmv_pgs_subtitle']);
+
+function languageName(code) {
+  const raw = String(code || '').trim().toLowerCase();
+  if (!raw || raw === 'und' || raw === 'unknown' || raw === 'none') return '';
+  return LANGUAGE_NAMES[raw] || LANGUAGE_NAMES[raw.split('-')[0]] || raw.split('-')[0].toUpperCase();
+}
+
+function languageCode(code) {
+  const raw = String(code || '').trim().toLowerCase();
+  if (!raw || raw === 'und' || raw === 'unknown' || raw === 'none') return '';
+  return raw.toUpperCase();
+}
+
+function codecLabel(codec, kind = '') {
+  const raw = String(codec || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (kind === 'sub' && SUBTITLE_CODEC_LABELS[raw]) return SUBTITLE_CODEC_LABELS[raw];
+  return raw.toUpperCase();
+}
+
+function isUsefulTitle(value) {
+  const text = String(value || '').trim();
+  if (!text) return false;
+  if (/^(niet gedefinieerd|undefined|unknown|und|none)$/i.test(text)) return false;
+  if (/^(text|audio|subtitle|track)\s*\d+$/i.test(text)) return false;
+  if (/native player track/i.test(text)) return false;
+  return true;
+}
+
+function streamTitle(stream, position, kind) {
+  const explicit = [stream?.DisplayTitle, stream?.Title].find(isUsefulTitle);
+  if (explicit) return String(explicit).trim();
+  const lang = languageName(stream?.Language);
+  if (kind === 'audio') return lang || `Audio ${position}`;
+  return lang ? `${lang} Subtitle` : `Subtitle ${position}`;
+}
+
+function subtitleStreamIsExternal(stream) {
+  return (
+    stream?.IsExternal === true ||
+    String(stream?.DeliveryMethod || '').trim().toLowerCase() === 'external'
+  );
+}
+
+function subtitleStreamDetail(stream) {
+  const parts = [];
+  const codec = codecLabel(stream?.Codec, 'sub');
+  if (codec) parts.push(codec);
+  parts.push(subtitleStreamIsExternal(stream) ? 'External' : 'Embedded');
+  const lang = languageCode(stream?.Language);
+  if (lang) parts.push(lang);
+  if (stream?.IsDefault) parts.push('Default');
+  if (stream?.IsForced) parts.push('Forced');
+  if (stream?.IsHearingImpaired) parts.push('SDH');
+  return parts.join(' · ');
+}
+
+function channelLabel(channels, layout) {
+  const channelLayout = String(layout || '').trim();
+  if (channelLayout) return channelLayout;
+  const count = Number(channels);
+  if (!Number.isFinite(count) || count <= 0) return '';
+  if (count === 1) return '1.0';
+  if (count === 2) return '2.0';
+  if (count === 6) return '5.1';
+  if (count === 8) return '7.1';
+  return `${count}ch`;
+}
+
+function audioStreamDetail(stream) {
+  const parts = [];
+  const lang = languageCode(stream?.Language);
+  if (lang) parts.push(lang);
+  const codecProfile = [codecLabel(stream?.Codec), String(stream?.Profile || '').trim()].filter(Boolean).join(' ');
+  if (codecProfile) parts.push(codecProfile);
+  const channels = channelLabel(stream?.Channels, stream?.ChannelLayout);
+  if (channels) parts.push(channels);
+  if (stream?.IsDefault) parts.push('Default');
+  if (stream?.IsForced) parts.push('Forced');
+  if (stream?.IsExternal) parts.push('External');
+  return parts.join(' · ');
+}
+
+function cleanEngineTrackTitle(track, kind, position) {
+  const raw = String(track?.title || '').trim();
+  const lang = languageName(track?.language);
+  const generic = !isUsefulTitle(raw) || raw.toLowerCase() === String(track?.language || '').toLowerCase();
+  if (!generic) return raw;
+  if (kind === 'audio') return lang || `Audio ${position}`;
+  return lang ? `${lang} Subtitle` : `Subtitle ${position}`;
+}
+
+function engineTrackDetail(track, kind) {
+  const parts = [];
+  const lang = languageCode(track?.language);
+  if (lang) parts.push(lang);
+  const codec = codecLabel(track?.codec, kind === 'sub' ? 'sub' : '');
+  if (codec) parts.push(codec);
+  if (kind === 'audio') {
+    const channels = channelLabel(track?.channels, track?.channelLayout);
+    if (channels) parts.push(channels);
+  }
+  return parts.join(' · ');
+}
 
 function findPlayable(catalog, id) {
   const ch = (catalog?.channels || []).find((c) => c.id === id);
@@ -96,6 +269,10 @@ export async function playerScreen(params) {
   let subtitleTracks = [];
   let engineSubtitleTracks = [];
   let audioTracks = [];
+  let selectedAudioEngineIndex = null;
+  let mediaStreamsChecked = false;
+  let mediaStreamsLoading = false;
+  let mediaStreamsLookup = null;
   let retriedTranscode = false;
   let live = Boolean(params?.live);
   let catchupProgramme = null;
@@ -108,102 +285,134 @@ export async function playerScreen(params) {
   // final progress reporting even though current PlaybackInfo does not use it.
   let transcodeStartOffsetMs = 0;
   let exitSyncStarted = false;
+  // Jellyfin trickplay sprite sheet for the current media source (when the server
+  // has generated one). Shape: { width, Width, Height, TileWidth, TileHeight,
+  // ThumbnailCount, Interval }.
+  let trickplayInfo = null;
+  let trickplayHideTimer = null;
+  let statsVisible = false;
+
+  const seekBackSec = Math.round(prefs.get('seekBackMs') / 1000);
+  const seekFwdSec = Math.round(prefs.get('seekForwardMs') / 1000);
+
+  const trickplayStrip = h('div', { class: 'trickplay-strip hidden', 'aria-hidden': 'true' });
 
   const titleEl = h('h1', { text: 'Loading…' });
   const subEl = h('p', { text: '' });
   const backButton = h(
     'button',
     {
-      class: 'icon-btn',
+      class: 'icon-btn player-back-btn',
       'data-focusable': 'true',
       'aria-label': 'Back',
       onclick: () => leave(),
     },
     icon('back'),
   );
-  const playButton = h(
-    'button',
-    {
-      class: 'player-btn primary',
-      'data-focusable': 'true',
-      onclick: () => togglePlay(),
-    },
-    icon('play'),
-    h('span', { text: 'Play' }),
-  );
-  const seekBackButton = h(
-    'button',
-    {
-      class: 'player-btn',
-      'data-focusable': 'true',
-      onclick: () => seekBy(-prefs.get('seekBackMs')),
-    },
-    icon('back'),
-    h('span', { text: `${Math.round(prefs.get('seekBackMs') / 1000)}s` }),
-  );
-  const seekFwdButton = h(
-    'button',
-    {
-      class: 'player-btn',
-      'data-focusable': 'true',
-      onclick: () => seekBy(prefs.get('seekForwardMs')),
-    },
-    icon('play'),
-    h('span', { text: `${Math.round(prefs.get('seekForwardMs') / 1000)}s` }),
-  );
-  const subtitleButton = h(
-    'button',
-    {
-      class: 'player-btn',
-      'data-focusable': 'true',
-      onclick: () => openSubtitleDialog(),
-    },
-    icon('cc'),
-    h('span', { text: 'Subtitles' }),
-  );
-  const audioButton = h(
-    'button',
-    {
-      class: 'player-btn',
-      'data-focusable': 'true',
-      onclick: () => openAudioDialog(),
-    },
-    icon('audio'),
-    h('span', { text: 'Audio' }),
-  );
-  const nextButton = h(
-    'button',
-    {
-      class: 'player-btn hidden',
-      'data-focusable': 'true',
-      onclick: () => playNext(),
-    },
-    icon('chevron'),
-    h('span', { text: 'Next episode' }),
-  );
-  const statsButton = h(
-    'button',
-    {
-      class: 'player-btn',
-      'data-focusable': 'true',
-      onclick: () => statsEl.classList.toggle('hidden'),
-    },
-    icon('info'),
-    h('span', { text: 'Stats' }),
-  );
+
+  function playerButton({ id, label, iconName, onClick, hidden = false, text = '', active = false }) {
+    const btn = h(
+      'button',
+      {
+        class: `player-btn ${text ? 'has-text' : ''} ${active ? 'active' : ''}`,
+        'data-focusable': 'true',
+        'data-control': id,
+        'aria-label': label,
+        onclick: (event) => {
+          event.stopPropagation();
+          onClick?.();
+        },
+      },
+      icon(iconName),
+      text ? h('span', { class: 'player-btn-text', text }) : null,
+      h('span', { class: 'player-btn-tip', text: label }),
+    );
+    if (hidden) btn.classList.add('hidden');
+    return btn;
+  }
+
+  const previousButton = playerButton({
+    id: 'previous',
+    label: 'Previous',
+    iconName: 'restart',
+    onClick: () => seekPlaybackTo(0),
+  });
+  const playButton = playerButton({
+    id: 'playPause',
+    label: 'Play',
+    iconName: 'play',
+    onClick: () => togglePlay(),
+    primary: true,
+  });
+  const seekBackButton = playerButton({
+    id: 'rewind',
+    label: `Rewind ${seekBackSec}s`,
+    iconName: 'rewind',
+    onClick: () => seekBy(-prefs.get('seekBackMs')),
+  });
+  const seekFwdButton = playerButton({
+    id: 'forward',
+    label: `Fast-forward ${seekFwdSec}s`,
+    iconName: 'forward',
+    onClick: () => seekBy(prefs.get('seekForwardMs')),
+  });
+  const nextButton = playerButton({
+    id: 'next',
+    label: 'Next episode',
+    iconName: 'next',
+    onClick: () => playNext(),
+    hidden: true,
+  });
+  const favoriteButton = playerButton({
+    id: 'favorite',
+    label: 'Add to Favorites',
+    iconName: 'heart',
+    onClick: () => toggleFavoriteInPlayer(),
+  });
+  const speedButton = playerButton({
+    id: 'speed',
+    label: 'Playback Speed',
+    iconName: 'speed',
+    text: '1.0x',
+    onClick: () => cycleSpeed(),
+  });
+  const subtitleButton = playerButton({
+    id: 'subtitles',
+    label: 'Subtitles',
+    iconName: 'cc',
+    onClick: () => openSubtitleDrawer(),
+  });
+  const audioButton = playerButton({
+    id: 'audio',
+    label: 'Audio',
+    iconName: 'audio',
+    onClick: () => openAudioDrawer(),
+  });
+  const chaptersButton = playerButton({
+    id: 'chapters',
+    label: 'Chapters & More',
+    iconName: 'chapters',
+    onClick: () => openMoreDrawer(),
+  });
+  const statsButton = playerButton({
+    id: 'info',
+    label: 'Media Info',
+    iconName: 'stats',
+    onClick: () => toggleStats(),
+  });
   const skipButton = h(
     'button',
     {
-      class: 'btn primary',
-      style: { position: 'absolute', right: '54px', bottom: '130px', zIndex: '32' },
+      class: 'player-skip-btn hidden',
       'data-focusable': 'true',
     },
-    'Skip intro',
+    icon('forward'),
+    h('span', { text: 'Skip intro' }),
   );
-  skipButton.classList.add('hidden');
 
   const timeEl = h('span', { class: 'time', text: '0:00' });
   const endTimeEl = h('span', { class: 'time end', text: '0:00' });
+  const endsAtEl = h('span', { class: 'ends-at', text: '' });
   const railPlayed = h('div', { class: 'played', style: { width: '0%' } });
   const railBuffered = h('div', { class: 'buffered', style: { width: '0%' } });
   const knob = h('div', { class: 'knob', style: { left: '0%' } });
@@ -216,6 +425,11 @@ export async function playerScreen(params) {
       tabindex: '0',
       'aria-label': 'Playback position',
       onclick: (event) => {
+        // Keyboard / D-pad Enter produces a click with detail 0: treat it as play/pause.
+        if (event.detail === 0) {
+          togglePlay();
+          return;
+        }
         if (!engine || engine.isLive) return;
         const rect = timeline.getBoundingClientRect();
         const pct = clamp((event.clientX - rect.left) / rect.width, 0, 1);
@@ -225,51 +439,477 @@ export async function playerScreen(params) {
     rail,
     knob,
   );
+  timeline.addEventListener('focus', () => {
+    if (engine) renderTrickplay(engine.currentTime || 0);
+  });
+  timeline.addEventListener('blur', () => hideTrickplay());
+  timeline.addEventListener('pointermove', (event) => {
+    if (!trickplayInfo || !engine || live) return;
+    const rect = timeline.getBoundingClientRect();
+    if (!rect.width) return;
+    const pct = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    renderTrickplay(pct * (engine.duration || 0), { sticky: true });
+  });
+  timeline.addEventListener('pointerleave', () => {
+    if (focusManager.current !== timeline) hideTrickplay();
+  });
 
   const controls = h(
     'div',
-    { class: 'player-controls', 'data-focus-row': 'true' },
+    { class: 'player-controls' },
     h(
       'div',
       { class: 'player-top' },
       backButton,
-      h('div', { style: { flex: '1 1 auto' } }, titleEl, subEl),
-      h('span', { class: 'badge hidden', text: 'LIVE' }),
+      h('div', { class: 'player-titles' }, titleEl, subEl),
+      h('span', { class: 'badge player-live-badge hidden', text: 'LIVE' }),
     ),
     h(
       'div',
       { class: 'player-bottom' },
-      h('div', { class: 'player-timeline' }, timeEl, timeline, endTimeEl),
+      h(
+        'div',
+        { class: 'player-timeline-wrap' },
+        trickplayStrip,
+        h(
+          'div',
+          { class: 'player-timeline' },
+          timeEl,
+          timeline,
+          h('div', { class: 'player-trailing' }, endTimeEl, endsAtEl),
+        ),
+      ),
       h(
         'div',
         { class: 'player-buttons', 'data-focus-row': 'true' },
-        playButton,
+        previousButton,
         seekBackButton,
+        playButton,
         seekFwdButton,
+        nextButton,
+        favoriteButton,
+        speedButton,
         subtitleButton,
         audioButton,
-        nextButton,
-        h('div', { class: 'spacer' }),
+        chaptersButton,
         statsButton,
       ),
     ),
   );
 
-  let lastBottomControl = playButton;
+  // Moonfin right-side overlay drawer for subtitle, audio and chapter menus.
+  const drawerTitleEl = h('h2', { class: 'drawer-title', text: '' });
+  const drawerSubEl = h('p', { class: 'drawer-sub', text: '' });
+  const drawerBodyEl = h('div', { class: 'drawer-body' });
+  const drawerFootEl = h('div', { class: 'drawer-foot' });
+  const drawer = h(
+    'aside',
+    { class: 'player-drawer', 'aria-hidden': 'true' },
+    h('div', { class: 'drawer-surface' }, drawerTitleEl, drawerSubEl, drawerBodyEl, drawerFootEl),
+  );
+  let drawerMode = null;
+  let drawerReturnFocus = null;
+  let drawerSearchResults = null;
+  let drawerDownloadQuery = null;
+
+  const lastBottomControl = { el: playButton };
   const playerButtonsEl = controls.querySelector('.player-buttons');
 
   function focusBottomControl() {
     const target =
-      lastBottomControl?.isConnected &&
-      !lastBottomControl.classList.contains('hidden') &&
-      playerButtonsEl?.contains(lastBottomControl)
-        ? lastBottomControl
+      lastBottomControl.el?.isConnected &&
+      !lastBottomControl.el.classList.contains('hidden') &&
+      playerButtonsEl?.contains(lastBottomControl.el)
+        ? lastBottomControl.el
         : playButton;
     focusManager.focus(target, { scroll: false });
   }
 
   const liveBadge = controls.querySelector('.badge');
-  root.append(stage, subtitleHost, controls, osd, statsEl, skipButton, loading, errorEl);
+  root.append(stage, subtitleHost, controls, drawer, osd, statsEl, skipButton, loading, errorEl);
+
+  /* ------------------------------ trickplay ------------------------------ */
+
+  function setupTrickplay(full) {
+    const map = full?.Trickplay || null;
+    if (!map || typeof map !== 'object') return;
+    const sourceIds = [mediaSource?.Id, full?.MediaSources?.[0]?.Id, item?.jellyfinId].filter(Boolean);
+    let byWidth = null;
+    for (const sid of sourceIds) {
+      if (map[sid]) {
+        byWidth = map[sid];
+        break;
+      }
+    }
+    if (!byWidth) byWidth = Object.values(map)[0];
+    if (!byWidth || typeof byWidth !== 'object') return;
+    const widths = Object.keys(byWidth)
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    if (!widths.length) return;
+    // Moonfin uses the widest sheet up to 320 px.
+    const chosen = widths.filter((w) => w <= 320).pop() || widths[0];
+    const info = byWidth[String(chosen)] || byWidth[chosen];
+    if (!info || !(info.Interval > 0) || !(info.ThumbnailCount > 0) || !info.TileWidth || !info.TileHeight) return;
+    trickplayInfo = { width: chosen, ...info };
+  }
+
+  function trickplayTileAt(ms) {
+    const info = trickplayInfo;
+    if (!info || !Number.isFinite(ms)) return null;
+    const index = Math.floor(Math.max(0, ms) / info.Interval);
+    if (index < 0 || index >= info.ThumbnailCount) return null;
+    const perSheet = info.TileWidth * info.TileHeight;
+    const inSheet = index % perSheet;
+    return {
+      imageIndex: Math.floor(index / perSheet),
+      x: (inSheet % info.TileWidth) * info.Width,
+      y: Math.floor(inSheet / info.TileWidth) * info.Height,
+      width: info.Width,
+      height: info.Height,
+      sheetWidth: info.Width * info.TileWidth,
+      sheetHeight: info.Height * info.TileHeight,
+    };
+  }
+
+  function trickplayUrl(imageIndex) {
+    if (!jellyfinClient || !item?.jellyfinId || !trickplayInfo) return '';
+    const sourceId = mediaSource?.Id || item.jellyfinId;
+    const params = new URLSearchParams({
+      MediaSourceId: sourceId,
+      ApiKey: jellyfinClient.token || '',
+    });
+    return `${jellyfinClient.baseUrl}/Videos/${encodeURIComponent(item.jellyfinId)}/Trickplay/${trickplayInfo.width}/${imageIndex}.jpg?${params}`;
+  }
+
+  function positionTrickplayStrip(ms, duration) {
+    const wrap = trickplayStrip.parentElement;
+    if (!wrap) return;
+    const rect = timeline.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    if (!rect.width || !wrapRect.width) return;
+    const pct = duration > 0 ? clamp(ms / duration, 0, 1) : 0;
+    const centerX = rect.left - wrapRect.left + pct * rect.width;
+    const stripW = trickplayStrip.offsetWidth || 600;
+    const half = Math.min(stripW / 2, wrapRect.width / 2);
+    const left = clamp(centerX, half, wrapRect.width - half);
+    trickplayStrip.style.left = `${left}px`;
+  }
+
+  // Moonfin trickplay strip: a horizontal row of preview cards around the scrub
+  // position, with the active frame highlighted in the blue accent.
+  function renderTrickplay(ms, { sticky = false } = {}) {
+    if (!trickplayInfo || live || !engine) {
+      hideTrickplay();
+      return;
+    }
+    const duration = engine.duration || 0;
+    const step = Math.max(1000, trickplayInfo.Interval || 10000);
+    const cards = [];
+    for (let offset = -2; offset <= 2; offset += 1) {
+      const targetMs = clamp(ms + offset * step, 0, duration || ms);
+      const tile = trickplayTileAt(targetMs);
+      if (!tile) continue;
+      const tileWidth = offset === 0 ? 176 : 132;
+      const scale = tileWidth / tile.width;
+      const width = Math.round(tile.width * scale);
+      const height = Math.round(tile.height * scale);
+      const img = h('div', { class: 'trickplay-card-img' });
+      img.style.width = `${width}px`;
+      img.style.height = `${height}px`;
+      img.style.backgroundImage = `url("${trickplayUrl(tile.imageIndex)}")`;
+      img.style.backgroundSize = `${tile.sheetWidth * scale}px ${tile.sheetHeight * scale}px`;
+      img.style.backgroundPosition = `-${tile.x * scale}px -${tile.y * scale}px`;
+      cards.push(
+        h(
+          'div',
+          { class: `trickplay-card ${offset === 0 ? 'active' : ''}` },
+          img,
+          h('span', { class: 'trickplay-card-time', text: formatTime(targetMs, false) }),
+        ),
+      );
+    }
+    if (!cards.length) {
+      hideTrickplay();
+      return;
+    }
+    trickplayStrip.replaceChildren(...cards);
+    trickplayStrip.classList.remove('hidden');
+    positionTrickplayStrip(ms, duration);
+    clearTimeout(trickplayHideTimer);
+    if (!sticky) {
+      trickplayHideTimer = setTimeout(() => {
+        if (focusManager.current !== timeline) hideTrickplay();
+      }, 1800);
+    }
+  }
+
+  function hideTrickplay() {
+    clearTimeout(trickplayHideTimer);
+    trickplayHideTimer = null;
+    trickplayStrip.classList.add('hidden');
+  }
+
+  /* ------------------------------ playback info ------------------------------ */
+
+  function toggleStats(force) {
+    statsVisible = typeof force === 'boolean' ? force : !statsVisible;
+    statsEl.classList.toggle('hidden', !statsVisible);
+    if (statsVisible) updateStats();
+  }
+
+  function updateStats() {
+    if (!statsVisible) return;
+    const streams = mediaSource?.MediaStreams || [];
+    const video = streams.find((s) => s.Type === 'Video');
+    const audio = streams.find((s) => s.Type === 'Audio');
+    const rows = [
+      ['Title', item?.name || item?.title || '—'],
+      ['Player', engineLabel(engine)],
+      ['Stream', item?.jellyfinId ? (shouldTranscode() ? 'Jellyfin transcode (HLS)' : 'Direct play') : 'Source URL'],
+      [
+        'Video',
+        video
+          ? [video.DisplayTitle || [video.Width && video.Height ? `${video.Width}×${video.Height}` : '', video.Codec].filter(Boolean).join(' · ')].join('')
+          : engine?.name === 'HTML5'
+            ? `${engine.video?.videoWidth || 0}×${engine.video?.videoHeight || 0}`
+            : '—',
+      ],
+      ['Audio', audio ? [audio.DisplayTitle || audio.Language || '', audio.Codec].filter(Boolean).join(' · ') : '—'],
+      ['State', engine?.state || '—'],
+      ['Position', formatTime(playbackPositionMs())],
+      ['Duration', engine?.duration ? formatTime(engine.duration) : 'LIVE'],
+      ['Buffered', engine?.buffered ? formatTime(engine.buffered) : '—'],
+    ];
+    clear(statsEl);
+    for (const [label, value] of rows) {
+      statsEl.append(
+        h('div', { class: 'stats-row' }, h('b', { text: `${label}: ` }), h('span', { text: String(value || '—') })),
+      );
+    }
+  }
+
+  /* ------------------------------ right-side drawer ------------------------------ */
+
+  function drawerRow({ label, detail = '', selected = false, id = '', onClick }) {
+    return h(
+      'button',
+      {
+        class: `drawer-row ${selected ? 'selected' : ''}`,
+        'data-focusable': 'true',
+        'data-drawer-row': id,
+        onclick: (event) => {
+          event.stopPropagation();
+          onClick?.();
+        },
+      },
+      h('span', { class: `drawer-radio ${selected ? 'on' : ''}`, 'aria-hidden': 'true' }),
+      h(
+        'div',
+        { class: 'drawer-row-main' },
+        h('span', { class: 'drawer-row-label', text: label }),
+        detail ? h('span', { class: 'drawer-row-detail', text: detail }) : null,
+      ),
+      selected ? h('span', { class: 'drawer-selected-mark', text: '✓' }) : null,
+    );
+  }
+
+  function drawerActionRow({ label, detail = '', onClick }) {
+    return h(
+      'button',
+      {
+        class: 'drawer-row drawer-action-row',
+        'data-focusable': 'true',
+        onclick: (event) => {
+          event.stopPropagation();
+          onClick?.();
+        },
+      },
+      h(
+        'div',
+        { class: 'drawer-row-main' },
+        h('span', { class: 'drawer-row-label', text: label }),
+        detail ? h('span', { class: 'drawer-row-detail', text: detail }) : null,
+      ),
+      icon('chevron'),
+    );
+  }
+
+  const drawerDivider = () => h('div', { class: 'drawer-divider' });
+
+  function setDrawerFooterCancel(onClick = () => closeDrawer()) {
+    clear(drawerFootEl);
+    drawerFootEl.appendChild(
+      h(
+        'button',
+        {
+          class: 'drawer-cancel',
+          'data-focusable': 'true',
+          onclick: (event) => {
+            event.stopPropagation();
+            onClick();
+          },
+        },
+        'Cancel',
+      ),
+    );
+  }
+
+  function openDrawer(mode, returnFocus = null) {
+    drawerMode = mode;
+    drawerReturnFocus = returnFocus || focusManager.current || playButton;
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    setControlsVisible(true);
+    if (mode === 'subs') renderSubtitleDrawer();
+    else if (mode === 'audio') renderAudioDrawer();
+    else if (mode === 'more') renderMoreDrawer();
+    requestAnimationFrame(() => {
+      const first =
+        drawer.querySelector('.drawer-row.selected') ||
+        drawer.querySelector('.drawer-row') ||
+        drawer.querySelector('[data-focusable]');
+      if (first) focusManager.focus(first, { scroll: false });
+    });
+  }
+
+  function closeDrawer() {
+    if (!drawerMode) return;
+    drawerMode = null;
+    drawerSearchResults = null;
+    drawerDownloadQuery = null;
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    clear(drawerBodyEl);
+    clear(drawerFootEl);
+    setControlsVisible(true);
+    const back =
+      drawerReturnFocus &&
+      drawerReturnFocus.isConnected &&
+      !drawerReturnFocus.classList.contains('hidden') &&
+      controls.contains(drawerReturnFocus)
+        ? drawerReturnFocus
+        : playButton;
+    requestAnimationFrame(() => focusManager.focus(back, { scroll: false }));
+  }
+
+  const ASPECT_MODES = ['Fit', 'Fill', 'Stretch'];
+  let aspectIndex = 0;
+
+  function applyAspectMode() {
+    const mode = ASPECT_MODES[aspectIndex];
+    if (engine?.video) {
+      engine.video.style.objectFit = mode === 'Fill' ? 'cover' : mode === 'Stretch' ? 'fill' : 'contain';
+    } else if (engine?.avplay) {
+      try {
+        engine.avplay.setDisplayMethod(mode === 'Fit' ? 'PLAYER_DISPLAY_MODE_LETTER_BOX' : 'PLAYER_DISPLAY_MODE_FULL_SCREEN');
+      } catch {
+        /* optional */
+      }
+    }
+    showToast(`Aspect ratio: ${mode}`);
+  }
+
+  function renderMoreDrawer() {
+    drawerTitleEl.textContent = 'Chapters & More';
+    drawerSubEl.textContent = 'Aspect ratio and chapter navigation';
+    clear(drawerBodyEl);
+    const aspectDetail = h('span', { class: 'drawer-row-detail', text: ASPECT_MODES[aspectIndex] });
+    drawerBodyEl.appendChild(
+      h(
+        'button',
+        {
+          class: 'drawer-row drawer-action-row',
+          'data-focusable': 'true',
+          onclick: (event) => {
+            event.stopPropagation();
+            aspectIndex = (aspectIndex + 1) % ASPECT_MODES.length;
+            aspectDetail.textContent = ASPECT_MODES[aspectIndex];
+            applyAspectMode();
+          },
+        },
+        h('div', { class: 'drawer-row-main' }, h('span', { class: 'drawer-row-label', text: 'Aspect Ratio' }), aspectDetail),
+        icon('chevron'),
+      ),
+    );
+    if (chapters.length) {
+      drawerBodyEl.appendChild(drawerDivider());
+      const current = playbackPositionMs();
+      chapters.forEach((chapter) => {
+        const next = chapters[chapters.indexOf(chapter) + 1];
+        const active = current >= chapter.start && (!next || current < next.start);
+        drawerBodyEl.appendChild(
+          drawerRow({
+            label: chapter.name || 'Chapter',
+            detail: formatTime(chapter.start, false),
+            selected: active,
+            onClick: () => {
+              seekPlaybackTo(chapter.start + 500);
+              closeDrawer();
+            },
+          }),
+        );
+      });
+    } else {
+      drawerBodyEl.appendChild(h('p', { class: 'drawer-empty', text: 'No chapters are available for this title.' }));
+    }
+    setDrawerFooterCancel();
+  }
+
+  function openMoreDrawer() {
+    openDrawer('more', chaptersButton);
+  }
+
+  /* ------------------------------ favorites & speed ------------------------------ */
+
+  let favoriteOn = false;
+
+  function updateFavoriteButton() {
+    favoriteButton.classList.toggle('active', favoriteOn);
+    favoriteButton.setAttribute('aria-label', favoriteOn ? 'Remove from Favorites' : 'Add to Favorites');
+    const tip = favoriteButton.querySelector('.player-btn-tip');
+    if (tip) tip.textContent = favoriteOn ? 'Remove from Favorites' : 'Add to Favorites';
+  }
+
+  async function toggleFavoriteInPlayer() {
+    if (!item) return;
+    favoriteOn = await dbToggleFavorite(item);
+    if (item.jellyfinId && jellyfinClient) {
+      jellyfinClient.setFavorite(item.jellyfinId, favoriteOn).catch(() => {});
+    }
+    updateFavoriteButton();
+    showToast(favoriteOn ? 'Added to favorites' : 'Removed from favorites');
+  }
+
+  const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+  let speedIndex = 1;
+  let playbackRate = 1;
+
+  function speedLabel(rate) {
+    return rate === 1 ? '1.0x' : `${String(rate).replace(/\.0$/, '')}x`;
+  }
+
+  function applyPlaybackRate(rate) {
+    playbackRate = rate;
+    try {
+      if (typeof engine?.setPlaybackRate === 'function') engine.setPlaybackRate(rate);
+      else if (engine?.video) engine.video.playbackRate = rate;
+    } catch {
+      /* optional */
+    }
+    const textEl = speedButton.querySelector('.player-btn-text');
+    if (textEl) textEl.textContent = speedLabel(rate);
+  }
+
+  function cycleSpeed() {
+    speedIndex = (speedIndex + 1) % PLAYBACK_SPEEDS.length;
+    const rate = PLAYBACK_SPEEDS[speedIndex];
+    applyPlaybackRate(rate);
+    const tip = speedButton.querySelector('.player-btn-tip');
+    if (tip) tip.textContent = `Playback Speed (${speedLabel(rate)})`;
+    showToast(`Playback speed ${speedLabel(rate)}`);
+  }
 
   /* ------------------------------ lifecycle ------------------------------ */
 
@@ -287,15 +927,19 @@ export async function playerScreen(params) {
     clearTimeout(hideTimer);
     if (visible) {
       hideTimer = setTimeout(() => {
-        if (!isModalOpen()) setControlsVisible(false);
+        if (!isModalOpen() && !drawerMode) setControlsVisible(false);
       }, 5500);
       if (focus) {
         if (!focusManager.current || !controls.contains(focusManager.current)) {
-          focusManager.focus(playButton, { scroll: false });
+          // Moonfin opens the controls on the seek bar; live streams have no bar.
+          const initial = !live ? timeline : playButton;
+          focusManager.focus(initial, { scroll: false });
         } else {
           focusManager.setCurrent(focusManager.current);
         }
       }
+    } else {
+      hideTrickplay();
     }
   }
 
@@ -481,6 +1125,66 @@ export async function playerScreen(params) {
 
   /* ------------------------------ media resolution ------------------------------ */
 
+  /** Merges fresh Jellyfin metadata without losing the active transcode session fields. */
+  function mergeMediaSourceMetadata(source) {
+    if (!source?.MediaStreams?.length) return false;
+    const previous = mediaSource || {};
+    const merged = { ...previous, ...source };
+    for (const key of ['_playSessionId', '_transcodingUrl', '_transcodingSubProtocol', '_transcodingContainer']) {
+      if (previous[key]) merged[key] = previous[key];
+    }
+    mediaSource = merged;
+    mediaStreamsChecked = true;
+    return true;
+  }
+
+  /** Fetches MediaStreams metadata when PlaybackInfo did not include it. */
+  async function ensureJellyfinStreams() {
+    if (!jellyfinClient || !item?.jellyfinId) return false;
+    if ((mediaSource?.MediaStreams || []).length) {
+      mediaStreamsChecked = true;
+      return true;
+    }
+    if (mediaStreamsLookup) return mediaStreamsLookup;
+    mediaStreamsLookup = (async () => {
+      try {
+        const playback = await jellyfinClient.getPlaybackInfo(item.jellyfinId, mediaSource?.Id || params?.mediaSourceId || '', {
+          audioStreamIndex: Number.isInteger(selectedAudioIndex) ? selectedAudioIndex : null,
+        });
+        if (mergeMediaSourceMetadata(playback)) return true;
+      } catch (err) {
+        console.warn('[player] PlaybackInfo stream metadata fetch failed', err);
+      }
+      try {
+        const full = await jellyfinClient.getItem(item.jellyfinId);
+        const sources = full?.MediaSources || [];
+        const source = (mediaSource?.Id && sources.find((s) => s.Id === mediaSource.Id)) || sources[0];
+        if (mergeMediaSourceMetadata(source)) return true;
+      } catch (err) {
+        console.warn('[player] item stream metadata fetch failed', err);
+      }
+      return Boolean(mediaSource?.MediaStreams?.length);
+    })().finally(() => {
+      mediaStreamsLookup = null;
+      mediaStreamsChecked = true;
+      if (mediaSource?.MediaStreams?.length) {
+        updateSubtitleTracksFromStreams(mediaSource.MediaStreams, subtitleMeta);
+        if (!Number.isInteger(selectedAudioIndex)) selectedAudioIndex = detectActiveAudioIndex();
+      }
+    });
+    return mediaStreamsLookup;
+  }
+
+  function detectActiveAudioIndex() {
+    const fromUrl = readAudioStreamIndex(mediaSource?._transcodingUrl || mediaSource?.TranscodingUrl || currentUrl);
+    if (fromUrl != null) return fromUrl;
+    const streams = currentAudioStreams();
+    const hint = mediaSource?.DefaultAudioStreamIndex;
+    if (Number.isInteger(hint) && streams.some((s) => s.Index === hint)) return hint;
+    const fallback = streams.find((s) => s.IsDefault) || streams[0];
+    return Number.isInteger(fallback?.Index) ? fallback.Index : null;
+  }
+
   async function resolveItem() {
     const catalog = await loadCatalog();
     let media = findPlayable(catalog, params?.id);
@@ -510,6 +1214,9 @@ export async function playerScreen(params) {
       mediaSource = await jellyfinClient.getPlaybackInfo(item.jellyfinId, params?.mediaSourceId || '', {
         audioStreamIndex: initialAudioIndex,
       });
+      mediaStreamsChecked = Boolean(mediaSource?.MediaStreams?.length);
+      if (mediaStreamsChecked) updateSubtitleTracksFromStreams(mediaSource.MediaStreams);
+      if (!Number.isInteger(selectedAudioIndex)) selectedAudioIndex = detectActiveAudioIndex();
       try {
         jellyfinClient
           .getItem(item.jellyfinId)
@@ -519,6 +1226,19 @@ export async function playerScreen(params) {
               name: c.Name || '',
             }));
             drawChapters();
+            if (drawerMode === 'more') renderMoreDrawer();
+            setupTrickplay(full);
+            if (focusManager.current === timeline) renderTrickplay(engine?.currentTime || 0, { sticky: true });
+            if (!mediaStreamsChecked) {
+              const sources = full?.MediaSources || [];
+              const source = (mediaSource?.Id && sources.find((s) => s.Id === mediaSource.Id)) || sources[0];
+              if (mergeMediaSourceMetadata(source)) {
+                updateSubtitleTracksFromStreams(mediaSource.MediaStreams, subtitleMeta);
+                if (!Number.isInteger(selectedAudioIndex)) selectedAudioIndex = detectActiveAudioIndex();
+                if (drawerMode === 'subs' && drawerTitleEl.textContent === 'Subtitle Track') renderSubtitleDrawer();
+                if (drawerMode === 'audio') renderAudioDrawer();
+              }
+            }
           })
           .catch(() => {});
         const segs = await jellyfinClient.getSegments(item.jellyfinId);
@@ -552,12 +1272,23 @@ export async function playerScreen(params) {
     subEl.textContent = [item.seriesName, item.season ? `S${String(item.season).padStart(2, '0')}E${String(item.episode || 1).padStart(2, '0')}` : '', item.group, item.sourceName]
       .filter(Boolean)
       .join('  ·  ');
+    try {
+      favoriteOn = Boolean(await dbIsFavorite(item.id));
+      updateFavoriteButton();
+    } catch {
+      /* local favorites optional */
+    }
     liveBadge.classList.toggle('hidden', !live);
     liveBadge.textContent = catchupProgramme ? 'CATCH-UP' : 'LIVE';
     if (live) {
       nextButton.classList.add('hidden');
+      restartButton.classList.add('hidden');
+      seekBackButton.classList.add('hidden');
+      seekFwdButton.classList.add('hidden');
       timeline.style.opacity = '0.35';
       timeline.style.pointerEvents = 'none';
+      timeline.removeAttribute('data-focusable');
+      timeline.setAttribute('tabindex', '-1');
     }
 
     if (jellyfinClient && item.jellyfinId) {
@@ -784,19 +1515,72 @@ export async function playerScreen(params) {
    * Direct-play streams expose multiple native audio tracks, so the remembered
    * choice can be applied in place after the file has loaded.
    */
+    function nativeAudioTracks() {
+    const fromEngine = engine?.audioTracks;
+    if (Array.isArray(fromEngine) && fromEngine.length) return fromEngine;
+    return audioTracks || [];
+  }
+
+  function nativeSubtitleTracks() {
+    const fromEngine = engine?.subtitleTracks;
+    if (Array.isArray(fromEngine) && fromEngine.length) return fromEngine;
+    return engineSubtitleTracks || [];
+  }
+
+  function mapAudioStreamToNative(stream, streams = currentAudioStreams()) {
+    const native = nativeAudioTracks();
+    if (!native.length || !stream) return null;
+    let candidates = streams.slice();
+    if (candidates.length !== native.length) {
+      const notHidden = (s) => !HIDDEN_NATIVE_AUDIO_CODECS.has(String(s.Codec || '').toLowerCase());
+      const withTarget = candidates.filter((s) => s.Index === stream.Index || notHidden(s));
+      candidates = withTarget.length === native.length ? withTarget : withTarget.filter(notHidden);
+    }
+    const pos = candidates.findIndex((s) => s.Index === stream.Index);
+    if (pos >= 0 && pos < native.length) return native[pos];
+    const lang = normalizeAudioLanguage(stream.Language);
+    if (lang) {
+      const matches = native.filter((track) => normalizeAudioLanguage(track.language) === lang);
+      if (matches.length === 1) return matches[0];
+    }
+    return null;
+  }
+
+  function currentSubtitleStreams() {
+    return (mediaSource?.MediaStreams || [])
+      .filter((stream) => stream.Type === 'Subtitle')
+      .slice()
+      .sort((a, b) => (a.Index ?? 0) - (b.Index ?? 0));
+  }
+
+  function mapSubtitleStreamToNative(stream, streams = currentSubtitleStreams()) {
+    const native = nativeSubtitleTracks();
+    if (!native.length || !stream) return null;
+    let candidates = streams.slice();
+    if (candidates.length !== native.length) {
+      const notHidden = (s) => !HIDDEN_NATIVE_TEXT_CODECS.has(String(s.Codec || '').toLowerCase());
+      const withTarget = candidates.filter((s) => s.Index === stream.Index || notHidden(s));
+      candidates = withTarget.length === native.length ? withTarget : withTarget.filter(notHidden);
+    }
+    const pos = candidates.findIndex((s) => s.Index === stream.Index);
+    if (pos >= 0 && pos < native.length) return native[pos];
+    const lang = String(stream.Language || '').toLowerCase();
+    if (lang && lang !== 'und' && lang !== 'unknown') {
+      const matches = native.filter((track) => {
+        const trackLang = String(track.language || '').toLowerCase();
+        return trackLang && (trackLang === lang || trackLang.startsWith(lang) || lang.startsWith(trackLang));
+      });
+      if (matches.length === 1) return matches[0];
+    }
+    return null;
+  }
+
   async function applyPreferredAudioToEngine() {
     if (!item?.jellyfinId || !audioPref || !engine) return;
-    const engineTracks = engine.audioTracks || [];
-    if (engineTracks.length < 2) return;
-
     const streams = currentAudioStreams();
-    const stream = streams.find((s) => s.Index === selectedAudioIndex);
-    const wanted = normalizeAudioLanguage(audioPref.language);
-    const byLanguage = wanted
-      ? engineTracks.find((track) => normalizeAudioLanguage(track.language) === wanted)
-      : null;
-    const byPosition = stream ? engineTracks[streams.indexOf(stream)] : null;
-    const target = byLanguage || byPosition;
+    const stream = streams.find((s) => s.Index === selectedAudioIndex) || findPreferredAudioStream();
+    if (!stream) return;
+    const target = mapAudioStreamToNative(stream, streams);
     if (!target) return;
     let ok = await engine.selectTrack('AUDIO', target.index);
     if (!ok) {
@@ -805,7 +1589,10 @@ export async function playerScreen(params) {
       await new Promise((resolve) => setTimeout(resolve, 700));
       ok = await engine.selectTrack('AUDIO', target.index);
     }
-    if (ok) console.info('[player] restored audio track', { language: target.language, index: target.index });
+    if (ok) {
+      selectedAudioEngineIndex = target.index;
+      console.info('[player] restored audio track', { language: target.language, index: target.index, jellyfinIndex: stream.Index });
+    }
   }
 
   function rememberAudioSelection(track) {
@@ -914,6 +1701,7 @@ export async function playerScreen(params) {
     // Direct-play files expose multiple native audio tracks; re-apply a
     // remembered language choice now that the engine has enumerated them.
     await applyPreferredAudioToEngine();
+    if (playbackRate !== 1) applyPlaybackRate(playbackRate);
 
     loading.classList.add('hidden');
     setControlsVisible(false);
@@ -1050,15 +1838,30 @@ export async function playerScreen(params) {
 
   function updatePlayButton() {
     const playing = !paused && engine?.state === 'playing';
-    playButton.replaceChildren(icon(playing ? 'pause' : 'play'), h('span', { text: playing ? 'Pause' : 'Play' }));
+    const oldIcon = playButton.querySelector('svg.ico');
+    const nextIcon = icon(playing ? 'pause' : 'play');
+    if (oldIcon) oldIcon.replaceWith(nextIcon);
+    else playButton.appendChild(nextIcon);
+    const tip = playButton.querySelector('.player-btn-tip');
+    if (tip) tip.textContent = playing ? 'Pause' : 'Play';
+    playButton.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  }
+
+  function formatEndsAt(remainingMs) {
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '';
+    const end = new Date(Date.now() + Math.max(0, remainingMs));
+    const hh = String(end.getHours()).padStart(2, '0');
+    const mm = String(end.getMinutes()).padStart(2, '0');
+    return `Ends at ${hh}:${mm}`;
   }
 
   function updateProgressUI() {
     if (!engine) return;
     const time = engine.currentTime || 0;
     const duration = engine.duration || 0;
-    timeEl.textContent = formatTime(live ? time : time);
+    timeEl.textContent = formatTime(time);
     endTimeEl.textContent = live ? 'LIVE' : formatTime(duration);
+    endsAtEl.textContent = live ? '' : formatEndsAt(duration - time);
     if (!live && duration > 0) {
       const pct = clamp(time / duration, 0, 1);
       railPlayed.style.width = `${pct * 100}%`;
@@ -1068,6 +1871,10 @@ export async function playerScreen(params) {
       railBuffered.style.width = `${clamp(engine.buffered / duration, 0, 1) * 100}%`;
     }
     drawChapters();
+    if (!trickplayStrip.classList.contains('hidden') && focusManager.current === timeline) {
+      positionTrickplayStrip(time, duration);
+    }
+    updateStats();
   }
 
   let chapterDrawn = false;
@@ -1100,10 +1907,14 @@ export async function playerScreen(params) {
     const segment = segments.find((s) => t >= s.start && t < s.end);
     if (segment && ['Intro', 'Outro', 'Preview', 'Commercial'].includes(segment.type)) {
       skipButton.classList.remove('hidden');
-      skipButton.textContent =
+      const label =
         segment.type === 'Intro' ? 'Skip intro' : segment.type === 'Outro' ? 'Skip credits' : `Skip ${segment.type.toLowerCase()}`;
+      const labelEl = skipButton.querySelector('span');
+      if (labelEl) labelEl.textContent = label;
+      skipButton.setAttribute('aria-label', label);
       skipButton.onclick = () => seekPlaybackTo(segment.end + 500);
     } else {
+      if (focusManager.current === skipButton) focusBottomControl();
       skipButton.classList.add('hidden');
     }
   }
@@ -1146,28 +1957,33 @@ export async function playerScreen(params) {
   }
 
   function updateSubtitleTracksFromStreams(streams = [], fallbackMeta = null) {
-    const subStreams = (streams || []).filter((s) => s.Type === 'Subtitle');
-    if (!subStreams.length) return;
-    subtitleTracks = subStreams.map((s) => {
+    const subStreams = (streams || [])
+      .filter((s) => s.Type === 'Subtitle')
+      .slice()
+      .sort((a, b) => (a.Index ?? 0) - (b.Index ?? 0));
+    subtitleTracks = subStreams.map((s, position) => {
+      const external = subtitleStreamIsExternal(s);
       const rawLang = s.Language && s.Language !== 'und' ? s.Language : '';
-      const lang =
-        rawLang ||
-        (s.IsExternal && fallbackMeta?.language ? fallbackMeta.language : '');
-      const rawTitle = s.DisplayTitle || '';
-      const isUndefTitle = /niet gedefinieerd|undefined|unknown/i.test(rawTitle);
-      const title =
-        (!isUndefTitle && rawTitle) ||
-        (s.IsExternal && fallbackMeta?.title) ||
-        (lang ? `${lang.toUpperCase()} Subtitle` : `Track ${s.Index}`);
+      const lang = rawLang || (external && fallbackMeta?.language ? fallbackMeta.language : '');
+      const fallbackTitle =
+        external && fallbackMeta?.title && isUsefulTitle(fallbackMeta.title) ? String(fallbackMeta.title).trim() : '';
+      const serverTitle = [s.DisplayTitle, s.Title].find(isUsefulTitle);
+      const title = serverTitle ? String(serverTitle).trim() : fallbackTitle || streamTitle(s, position + 1, 'sub');
       return {
         index: s.Index,
+        position: position + 1,
         language: lang,
         title,
         codec: s.Codec || '',
-        external: Boolean(s.IsExternal),
+        external,
+        forced: Boolean(s.IsForced),
+        default: Boolean(s.IsDefault),
+        hearingImpaired: Boolean(s.IsHearingImpaired),
+        deliveryMethod: s.DeliveryMethod || '',
         provider: 'jellyfin',
+        raw: s,
         url:
-          s.IsExternal && jellyfinClient
+          external && jellyfinClient
             ? jellyfinClient.subtitleUrl(item.jellyfinId, mediaSource?.Id || item.jellyfinId, s.Index, 'vtt')
             : '',
       };
@@ -1183,16 +1999,17 @@ export async function playerScreen(params) {
       const fresh = await jellyfinClient.getItem(item.jellyfinId);
       const freshSource =
         (fresh?.MediaSources || []).find((s) => s.Id === mediaSource?.Id) || fresh?.MediaSources?.[0];
-      const hasSubs = freshSource?.MediaStreams?.some((s) => s.Type === 'Subtitle');
-      if (hasSubs) {
-        mediaSource = freshSource;
-        updateSubtitleTracksFromStreams(freshSource.MediaStreams, fallbackMeta || subtitleMeta);
+      if (freshSource?.MediaStreams?.length) {
+        mergeMediaSourceMetadata(freshSource);
+        updateSubtitleTracksFromStreams(mediaSource.MediaStreams, fallbackMeta || subtitleMeta);
+        if (!Number.isInteger(selectedAudioIndex)) selectedAudioIndex = detectActiveAudioIndex();
         onUpdated?.();
       } else {
         const playbackSource = await jellyfinClient.getPlaybackInfo(item.jellyfinId, mediaSource?.Id || '');
-        if (playbackSource?.MediaStreams?.some((s) => s.Type === 'Subtitle')) {
-          mediaSource = playbackSource;
-          updateSubtitleTracksFromStreams(playbackSource.MediaStreams, fallbackMeta || subtitleMeta);
+        if (playbackSource?.MediaStreams?.length) {
+          mergeMediaSourceMetadata(playbackSource);
+          updateSubtitleTracksFromStreams(mediaSource.MediaStreams, fallbackMeta || subtitleMeta);
+          if (!Number.isInteger(selectedAudioIndex)) selectedAudioIndex = detectActiveAudioIndex();
           onUpdated?.();
         }
       }
@@ -1238,6 +2055,18 @@ export async function playerScreen(params) {
 
   async function loadJellyfinSubtitle(track, { silent = false } = {}) {
     if (!jellyfinClient || !item.jellyfinId) return false;
+    const rawStreams = currentSubtitleStreams();
+    const rawStream =
+      rawStreams.find((s) => s.Index === track.index) ||
+      track.raw ||
+      {
+        Index: track.index,
+        Codec: track.codec,
+        Language: track.language,
+        IsExternal: track.external,
+        DeliveryMethod: track.deliveryMethod,
+      };
+    const nativeTrack = mapSubtitleStreamToNative(rawStream, rawStreams);
     try {
       const url = jellyfinClient.subtitleUrl(item.jellyfinId, mediaSource?.Id || item.jellyfinId, track.index, 'vtt');
       const res = await fetch(url);
@@ -1251,281 +2080,300 @@ export async function playerScreen(params) {
       } catch {
         /* optional */
       }
+      renderer.clear();
       renderer.setCues(cues, { language: track.language, title: track.title });
-      subtitleMeta = { language: track.language, title: track.title, cues, provider: 'jellyfin' };
+      subtitleMeta = {
+        language: track.language,
+        title: track.title,
+        cues,
+        provider: 'jellyfin',
+        serverIndex: track.index,
+        trackIndex: -1,
+      };
       if (!silent) showToast(`Subtitle: ${track.title || track.language}`);
       return true;
     } catch (err) {
+      // Bitmap/PGS tracks cannot always be converted to WebVTT. If the same
+      // stream is exposed by the player as a native track, switch to that.
+      if (!track.external && nativeTrack) {
+        try {
+          renderer.clear();
+          const ok = await engine?.selectTrack('TEXT', nativeTrack.index);
+          if (ok !== false) {
+            subtitleMeta = {
+              language: track.language,
+              title: track.title,
+              provider: 'jellyfin',
+              serverIndex: track.index,
+              trackIndex: nativeTrack.index,
+              native: true,
+            };
+            if (!silent) showToast(`Subtitle: ${track.title || track.language}`);
+            return true;
+          }
+        } catch {
+          /* fall through to the error below */
+        }
+      }
       if (!silent) showToast(`Could not load subtitle: ${err.message}`, { type: 'error' });
       return false;
     }
   }
 
-  function openSubtitleDialog() {
-    setControlsVisible(true);
-    const body = h('div');
-
-    const currentLine = h('p', {
-      class: 'modal-text',
-      text: subtitleMeta
-        ? `Active: ${subtitleMeta.title || subtitleMeta.language || 'External subtitle'}${subtitleMeta.provider ? ` · ${subtitleMeta.provider}` : ''}`
-        : 'No external subtitle loaded. Embedded tracks can be selected below.',
+  function collectSubtitleTracks() {
+    const seenServer = new Set();
+    const serverTracks = [];
+    for (const track of subtitleTracks) {
+      if (seenServer.has(track.index)) continue;
+      seenServer.add(track.index);
+      serverTracks.push(track);
+    }
+    // Jellyfin MediaStreams is authoritative. Only use raw player tracks when
+    // the server did not give us any subtitle metadata at all.
+    if (serverTracks.length) return { engineTracks: [], serverTracks };
+    const rawEngineTracks = engineSubtitleTracks.length
+      ? engineSubtitleTracks
+      : engine?.tracks?.filter((t) => t.type === 'TEXT') || [];
+    const seenEngine = new Set();
+    const engineTracks = rawEngineTracks.filter((t) => {
+      const key = `${String(t.language || '').toLowerCase()}::${String(t.title || '').toLowerCase()}`;
+      if (seenEngine.has(key)) return false;
+      seenEngine.add(key);
+      return true;
     });
+    return { engineTracks, serverTracks };
+  }
 
-    // Offset controls
-    const offsetValue = h('div', { class: 'offset-value', text: `${(renderer.offsetMs / 1000).toFixed(1)}s` });
-    const applyOffset = (delta) => {
+  function subtitleTrackDetail(track) {
+    return subtitleStreamDetail({
+      Codec: track.codec,
+      IsExternal: track.external,
+      DeliveryMethod: track.deliveryMethod,
+      Language: track.language,
+      IsDefault: track.default,
+      IsForced: track.forced,
+      IsHearingImpaired: track.hearingImpaired,
+    });
+  }
+
+  function focusDrawerDefault() {
+    requestAnimationFrame(() => {
+      if (!drawerMode) return;
+      const first =
+        drawer.querySelector('.drawer-row.selected') ||
+        drawer.querySelector('.drawer-row') ||
+        drawer.querySelector('[data-focusable]');
+      if (first) focusManager.focus(first, { scroll: false });
+    });
+  }
+
+  function buildSubtitleDelayRow() {
+    const valueEl = h('span', { class: 'drawer-delay-value', text: `${Math.round(renderer?.offsetMs || 0)} ms` });
+    const bump = (delta) => {
       renderer.nudgeOffset(delta);
-      offsetValue.textContent = `${(renderer.offsetMs / 1000).toFixed(1)}s`;
+      valueEl.textContent = `${Math.round(renderer.offsetMs || 0)} ms`;
+      if (subtitleMeta?.native && typeof engine?.setSubtitlePosition === 'function') {
+        engine.setSubtitlePosition(Math.round(renderer.offsetMs || 0));
+      }
     };
-
-    // Player-native tracks and Jellyfin server tracks
-    const trackList = h('div', { class: 'sub-list' });
-    const sectionLabel = (text) =>
-      h('h3', { style: { fontSize: '13px', color: 'var(--text-faint)', margin: '8px 0 2px' }, text });
-    const turnOff = () =>
+    return h(
+      'div',
+      { class: 'drawer-offset-row' },
+      h('div', { class: 'drawer-offset-head' }, h('span', { class: 'drawer-row-label', text: 'Subtitle Delay' }), valueEl),
       h(
-        'button',
-        {
-          class: `sub-row ${!subtitleMeta ? 'active' : ''}`,
-          'data-focusable': 'true',
-          onclick: async () => {
-            renderer.clear();
-            subtitleMeta = null;
-            await engine.selectTrack('TEXT', -1);
-            showToast('Subtitles off');
-            close();
-          },
+        'div',
+        { class: 'drawer-offset-buttons' },
+        h(
+          'button',
+          { class: 'drawer-chip', 'data-focusable': 'true', onclick: (e) => { e.stopPropagation(); bump(-100); } },
+          '-100ms',
+        ),
+        h(
+          'button',
+          { class: 'drawer-chip', 'data-focusable': 'true', onclick: (e) => { e.stopPropagation(); bump(-(renderer.offsetMs || 0)); } },
+          'Reset',
+        ),
+        h(
+          'button',
+          { class: 'drawer-chip', 'data-focusable': 'true', onclick: (e) => { e.stopPropagation(); bump(100); } },
+          '+100ms',
+        ),
+      ),
+    );
+  }
+
+  function renderSubtitleDrawer() {
+    drawerMode = 'subs';
+    drawerTitleEl.textContent = 'Subtitle Track';
+    drawerSubEl.textContent = subtitleMeta
+      ? `Active: ${subtitleMeta.title || subtitleMeta.language || 'External subtitle'}`
+      : 'Off';
+    clear(drawerBodyEl);
+    const activeEngineIndex = subtitleMeta && subtitleMeta.provider !== 'jellyfin' ? subtitleMeta.trackIndex : undefined;
+    const activeServerIndex = subtitleMeta?.serverIndex;
+    drawerBodyEl.appendChild(
+      drawerRow({
+        id: 'off',
+        label: 'Off',
+        selected: !subtitleMeta,
+        onClick: async () => {
+          renderer.clear();
+          subtitleMeta = null;
+          try {
+            await engine?.selectTrack('TEXT', -1);
+          } catch {
+            /* optional */
+          }
+          showToast('Subtitles off');
+          closeDrawer();
         },
-        h('div', { class: 'sub-row-main' }, h('h4', { text: 'Off' }), h('p', { text: 'Disable subtitles' })),
-        !subtitleMeta ? h('span', { class: 'pill accent', text: 'Active' }) : null,
-      );
-
-    function renderTrackList() {
-      clear(trackList);
-      currentLine.textContent = subtitleMeta
-        ? `Active: ${subtitleMeta.title || subtitleMeta.language || 'External subtitle'}${subtitleMeta.provider ? ` · ${subtitleMeta.provider}` : ''}`
-        : 'No external subtitle loaded. Embedded tracks can be selected below.';
-
-      const rawEngineTracks = engineSubtitleTracks.length
-        ? engineSubtitleTracks
-        : engine?.tracks?.filter((t) => t.type === 'TEXT') || [];
-      const seenEngine = new Set();
-      const engineTracks = rawEngineTracks.filter((t) => {
-        const key = `${String(t.language || '').toLowerCase()}::${String(t.title || '').toLowerCase()}`;
-        if (seenEngine.has(key)) return false;
-        seenEngine.add(key);
-        return true;
-      });
-      if (engineTracks.length || subtitleTracks.length) {
-        trackList.appendChild(turnOff());
+      }),
+    );
+    if (mediaStreamsLoading) {
+      drawerBodyEl.appendChild(h('p', { class: 'drawer-empty', text: 'Loading Jellyfin track metadata…' }));
+    } else {
+      const { engineTracks, serverTracks } = collectSubtitleTracks();
+      for (const track of serverTracks) {
+        const isActive = activeServerIndex !== undefined && activeServerIndex === track.index;
+        drawerBodyEl.appendChild(
+          drawerRow({
+            id: `server-${track.index}`,
+            label: `${track.position || 1} - ${track.title}`,
+            detail: subtitleTrackDetail(track),
+            selected: isActive,
+            onClick: async () => {
+              const ok = await loadJellyfinSubtitle(track);
+              if (ok) closeDrawer();
+            },
+          }),
+        );
       }
-
-      if (engineTracks.length) {
-        trackList.appendChild(sectionLabel('PLAYER TRACKS'));
-        for (const track of engineTracks) {
-          const isActive =
-            subtitleMeta?.trackIndex !== undefined && subtitleMeta.trackIndex === track.index;
-          trackList.appendChild(
-            h(
-              'button',
-              {
-                class: `sub-row ${isActive ? 'active' : ''}`,
-                'data-focusable': 'true',
-                onclick: async () => {
-                  renderer.clear();
-                  subtitleMeta = { language: track.language, title: track.title, provider: 'player', trackIndex: track.index };
-                  await engine.selectTrack('TEXT', track.index);
-                  showToast(`Subtitle: ${track.title || track.language || track.index}`);
-                  close();
-                },
-              },
-              h('span', { class: 'sub-lang', text: track.language || '—' }),
-              h(
-                'div',
-                { class: 'sub-row-main' },
-                h('h4', { text: track.title || `Track ${track.index}` }),
-                h('p', { text: [track.codec, 'native player track'].filter(Boolean).join(' · ') }),
-              ),
-              isActive ? h('span', { class: 'pill accent', text: 'Selected ✓' }) : null,
-            ),
-          );
-        }
+      for (const track of engineTracks) {
+        const isActive = activeEngineIndex !== undefined && activeEngineIndex === track.index;
+        drawerBodyEl.appendChild(
+          drawerRow({
+            id: `engine-${track.index}`,
+            label: cleanEngineTrackTitle(track, 'sub', track.index + 1),
+            detail: engineTrackDetail(track, 'sub'),
+            selected: isActive,
+            onClick: async () => {
+              const ok = await engine?.selectTrack('TEXT', track.index);
+              if (ok === false) {
+                showToast('Could not switch subtitle', { type: 'error' });
+                return;
+              }
+              renderer.clear();
+              subtitleMeta = { language: track.language, title: track.title, provider: 'player', trackIndex: track.index };
+              showToast(`Subtitle: ${cleanEngineTrackTitle(track, 'sub', track.index + 1)}`);
+              closeDrawer();
+            },
+          }),
+        );
       }
-
-      if (subtitleTracks.length) {
-        trackList.appendChild(sectionLabel('JELLYFIN SERVER TRACKS'));
-        const seenServer = new Set();
-        for (const track of subtitleTracks) {
-          if (seenServer.has(track.index)) continue;
-          seenServer.add(track.index);
-          const isActive =
-            subtitleMeta?.provider === 'jellyfin' && subtitleMeta?.serverIndex === track.index;
-          trackList.appendChild(
-            h(
-              'button',
-              {
-                class: `sub-row ${isActive ? 'active' : ''}`,
-                'data-focusable': 'true',
-                onclick: async () => {
-                  const ok = await loadJellyfinSubtitle(track);
-                  if (ok) {
-                    subtitleMeta.serverIndex = track.index;
-                    close();
-                  }
-                },
-              },
-              h('span', { class: 'sub-lang', text: track.language || '—' }),
-              h(
-                'div',
-                { class: 'sub-row-main' },
-                h('h4', { text: track.title || 'Subtitle' }),
-                h('p', { text: [track.codec, track.external ? 'external' : 'embedded', `#${track.index}`].filter(Boolean).join(' · ') }),
-              ),
-              isActive ? h('span', { class: 'pill accent', text: 'Selected ✓' }) : null,
-            ),
-          );
-        }
-      }
-
-      if (!engineTracks.length && !subtitleTracks.length) {
-        trackList.appendChild(h('p', { class: 'muted', style: { fontSize: '13px' }, text: 'No server subtitle tracks available.' }));
+      if (!engineTracks.length && !serverTracks.length) {
+        drawerBodyEl.appendChild(h('p', { class: 'drawer-empty', text: 'No subtitle tracks available for this title.' }));
       }
     }
-
-    renderTrackList();
-
-    // Remote search
-    const searchResults = h('div', { class: 'sub-list' });
-    const providerSelect = h(
-      'select',
-      { class: 'text-input select-input', style: { height: '42px', width: '220px' }, 'data-focusable': 'true' },
-      h('option', { value: 'jellyfin' }, 'Jellyfin'),
-      h('option', { value: 'opensubtitles' }, 'OpenSubtitles.com'),
+    drawerBodyEl.appendChild(drawerDivider());
+    drawerBodyEl.appendChild(
+      drawerActionRow({
+        label: 'Download subtitles...',
+        detail: 'Search using OpenSubtitles',
+        onClick: () => renderDownloadDrawer(),
+      }),
     );
-    providerSelect.value = prefs.get('subtitleProvider') || 'jellyfin';
-    const languageSelect = h(
-      'select',
-      {
-        class: 'text-input select-input',
-        style: { height: '42px', width: '190px' },
-        'data-focusable': 'true',
-        'aria-label': 'Subtitle language',
-        onchange: () => {
-          prefs.set('subtitleLanguage', languageSelect.value);
-        },
-      },
-      ...SUBTITLE_LANGUAGES.map((lang) => h('option', { value: lang.code }, lang.label)),
-    );
+    drawerBodyEl.appendChild(drawerDivider());
+    drawerBodyEl.appendChild(buildSubtitleDelayRow());
+    setDrawerFooterCancel();
+  }
+
+  function renderDownloadDrawer() {
+    drawerMode = 'subs';
+    drawerTitleEl.textContent = 'Download Subtitles';
+    drawerSubEl.textContent = 'Search using OpenSubtitles';
+    clear(drawerBodyEl);
+    clear(drawerFootEl);
+    drawerSearchResults = h('div');
+    const currentProvider = () => prefs.get('subtitleProvider') || 'opensubtitles';
     const savedLang = normalizeSubtitleLanguage(prefs.get('subtitleLanguage')) || 'nl';
-    languageSelect.value = SUBTITLE_LANGUAGES.some((l) => l.code === savedLang) ? savedLang : 'nl';
-    const languagePicker = h('div', { class: 'sub-lang-picker' }, icon('globe'), languageSelect);
-
+    let langCode = SUBTITLE_LANGUAGES.some((l) => l.code === savedLang) ? savedLang : SUBTITLE_LANGUAGES[0]?.code || 'en';
     const defaultSearchTitle =
       item.kind === 'episode' && item.seriesName
         ? `${item.seriesName} S${String(item.season || 1).padStart(2, '0')}E${String(item.episode || 1).padStart(2, '0')}`
         : item.name || item.title || '';
     const titleInput = h('input', {
-      class: 'text-input',
+      class: 'drawer-input',
       placeholder: 'Search title…',
       value: defaultSearchTitle,
-      style: { flex: '1 1 220px', minWidth: '180px' },
       'data-focusable': 'true',
       'aria-label': 'Subtitle search title',
     });
-    const searchButton = h(
-      'button',
-      { class: 'btn primary small', 'data-focusable': 'true' },
-      icon('search'),
-      'Search',
-    );
-
-    searchButton.onclick = async () => {
-      clear(searchResults);
-      searchResults.appendChild(h('div', { class: 'setup-loading' }, h('div', { class: 'spinner small' }), 'Searching…'));
+    const runSearch = async () => {
+      clear(drawerSearchResults);
+      drawerSearchResults.appendChild(h('p', { class: 'drawer-empty', text: 'Searching…' }));
       const service = new SubtitleService({ jellyfinClient, media: item });
       try {
         const results = await service.search({
-          provider: providerSelect.value,
-          language: languageSelect.value || 'nl',
+          provider: currentProvider(),
+          language: langCode,
           jellyfinItemId: item.jellyfinId,
           season: item.season,
           episode: item.episode,
           title: titleInput.value.trim() || item.seriesName || item.name,
           year: item.year,
         });
-        clear(searchResults);
+        clear(drawerSearchResults);
         if (!results.length) {
-          const langLabel = SUBTITLE_LANGUAGES.find((l) => l.code === languageSelect.value)?.label || languageSelect.value;
-          searchResults.appendChild(
-            h('p', {
-              class: 'muted',
-              style: { fontSize: '13px' },
-              text: `No ${langLabel} subtitles found. Try adjusting the title or provider.`,
-            }),
-          );
+          drawerSearchResults.appendChild(h('p', { class: 'drawer-empty', text: 'No subtitles found.' }));
           return;
         }
-        for (const result of results.slice(0, 40)) {
-          const row = h(
-            'button',
-            { class: 'sub-row', 'data-focusable': 'true' },
-            h('span', { class: 'sub-lang', text: result.language || '?' }),
-            h(
-              'div',
-              { class: 'sub-row-main' },
-              h('h4', { text: result.title || result.release || 'Subtitle' }),
-              h('p', {
-                text: [
-                  result.provider,
-                  result.format,
-                  result.downloads ? `${result.downloads} downloads` : '',
-                  result.release ? result.release.slice(0, 64) : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-              }),
-            ),
-            h('span', { class: 'pill', text: 'Download' }),
-          );
-          row.onclick = async () => {
-            row.dataset.disabled = 'true';
-            row.querySelector('.pill').textContent = '…';
-            try {
-              const file = await service.download(result);
-              const cues = parseSubtitle(file.text);
-              if (!cues.length) throw new Error('The subtitle file contains no cues');
-              const meta = await activateLiveSubtitle({
-                cues,
-                language: file.language,
-                title: file.title,
-                provider: result.provider,
-              });
-              await saveSubtitle(item.id, meta);
-              renderTrackList();
-              refreshJellyfinSubtitles(
-                () => {
-                  if (trackList.isConnected) renderTrackList();
-                },
-                { triggerRefresh: true, fallbackMeta: meta },
-              );
-              showToast('Subtitle activated');
-              close();
-            } catch (err) {
-              row.dataset.disabled = 'false';
-              row.querySelector('.pill').textContent = 'Download';
-              showToast(`Download failed: ${err.message}`, { type: 'error' });
-            }
-          };
-          searchResults.appendChild(row);
+        for (const result of results.slice(0, 30)) {
+          const detail = [result.provider, result.format, result.language, result.downloads ? `${result.downloads} downloads` : '']
+            .filter(Boolean)
+            .join(' · ');
+          const row = drawerActionRow({
+            label: result.title || result.release || 'Subtitle',
+            detail,
+            onClick: async () => {
+              row.dataset.disabled = 'true';
+              const detailEl = row.querySelector('.drawer-row-detail');
+              if (detailEl) detailEl.textContent = 'Downloading…';
+              try {
+                const file = await service.download(result);
+                const cues = parseSubtitle(file.text);
+                if (!cues.length) throw new Error('The subtitle file contains no cues');
+                const meta = await activateLiveSubtitle({
+                  cues,
+                  language: file.language,
+                  title: file.title,
+                  provider: result.provider,
+                });
+                await saveSubtitle(item.id, meta);
+                refreshJellyfinSubtitles(null, { triggerRefresh: true, fallbackMeta: meta });
+                showToast('Subtitle activated');
+                closeDrawer();
+              } catch (err) {
+                row.dataset.disabled = 'false';
+                if (detailEl) detailEl.textContent = detail;
+                showToast(`Download failed: ${err.message}`, { type: 'error' });
+              }
+            },
+          });
+          drawerSearchResults.appendChild(row);
         }
       } catch (err) {
-        clear(searchResults);
-        searchResults.appendChild(h('div', { class: 'form-error', text: err.message || String(err) }));
+        clear(drawerSearchResults);
+        drawerSearchResults.appendChild(h('p', { class: 'drawer-empty', text: err.message || String(err) }));
       }
     };
-
-    const fileInput = h('input', {
+    titleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        runSearch();
+      }
+    });
+    const localFileInput = h('input', {
       type: 'file',
       accept: '.srt,.vtt,text/plain',
       style: { display: 'none' },
@@ -1543,75 +2391,66 @@ export async function playerScreen(params) {
             provider: 'local',
           });
           await saveSubtitle(item.id, meta);
-          renderTrackList();
           showToast('Subtitle loaded');
-          close();
+          closeDrawer();
         } catch (err) {
           showToast(`Could not read subtitle: ${err.message}`, { type: 'error' });
         }
       },
     });
-
-    body.append(
-      currentLine,
-      h(
-        'div',
-        { class: 'offset-control' },
-        h('button', { class: 'btn small', 'data-focusable': 'true', onclick: () => applyOffset(-500) }, '−0.5s'),
-        h('button', { class: 'btn small', 'data-focusable': 'true', onclick: () => applyOffset(-100) }, '−0.1s'),
-        offsetValue,
-        h('button', { class: 'btn small', 'data-focusable': 'true', onclick: () => applyOffset(100) }, '+0.1s'),
-        h('button', { class: 'btn small', 'data-focusable': 'true', onclick: () => applyOffset(500) }, '+0.5s'),
-      ),
-      h('p', { class: 'offset-hint', text: 'Positive values show subtitles earlier. Offset is saved automatically.' }),
-      trackList,
-      h('div', { class: 'sub-toolbar', style: { marginTop: '18px' } }, h('h3', { style: { fontSize: '13px', color: 'var(--text-faint)' }, text: 'SEARCH ONLINE' })),
-      h(
-        'div',
-        { class: 'sub-toolbar' },
-        titleInput,
-        providerSelect,
-        languagePicker,
-        searchButton,
-        h(
-          'button',
-          {
-            class: 'btn ghost small',
-            'data-focusable': 'true',
-            onclick: () => fileInput.click(),
-          },
-          icon('download'),
-          'Local file',
-        ),
-        fileInput,
-      ),
-      searchResults,
-    );
-
-    const modal = showModal({
-      title: 'Subtitles',
-      subtitle: 'Search, load a local file, or fine-tune the sync offset',
-      width: '840px',
-      body,
-      actions: [
-        {
-          label: 'Disable subtitles',
-          onClick: (close) => {
-            renderer.clear();
-            subtitleMeta = null;
-            showToast('Subtitles off');
-            close();
-          },
+    const providerLabel = currentProvider() === 'opensubtitles' ? 'OpenSubtitles.com' : 'Jellyfin';
+    const langLabel = SUBTITLE_LANGUAGES.find((l) => l.code === langCode)?.label || langCode;
+    drawerBodyEl.append(
+      drawerActionRow({ label: 'Back to subtitles', onClick: () => { renderSubtitleDrawer(); focusDrawerDefault(); } }),
+      drawerDivider(),
+      h('div', { class: 'drawer-field-label', text: 'Title' }),
+      titleInput,
+      drawerActionRow({
+        label: 'Provider',
+        detail: providerLabel,
+        onClick: () => {
+          prefs.set('subtitleProvider', currentProvider() === 'opensubtitles' ? 'jellyfin' : 'opensubtitles');
+          renderDownloadDrawer();
+          focusDrawerDefault();
         },
-        { label: 'Done', primary: true, onClick: (close) => close() },
-      ],
-      onClose: () => setControlsVisible(true),
+      }),
+      drawerActionRow({
+        label: 'Language',
+        detail: langLabel,
+        onClick: () => {
+          const idx = SUBTITLE_LANGUAGES.findIndex((l) => l.code === langCode);
+          langCode = SUBTITLE_LANGUAGES[(idx + 1) % SUBTITLE_LANGUAGES.length].code;
+          prefs.set('subtitleLanguage', langCode);
+          renderDownloadDrawer();
+          focusDrawerDefault();
+        },
+      }),
+      drawerActionRow({ label: 'Search', detail: 'Search online subtitle providers', onClick: runSearch }),
+      drawerActionRow({ label: 'Local file', detail: 'Load an .srt or .vtt file', onClick: () => localFileInput.click() }),
+      localFileInput,
+      drawerSearchResults,
+    );
+    setDrawerFooterCancel(() => {
+      renderSubtitleDrawer();
+      focusDrawerDefault();
     });
+  }
 
-    function close() {
-      modal.close();
+  function openSubtitleDrawer() {
+    const needsFetch = !mediaStreamsChecked && Boolean(jellyfinClient && item?.jellyfinId);
+    if (needsFetch) {
+      mediaStreamsLoading = true;
+      openDrawer('subs', subtitleButton);
+      ensureJellyfinStreams().finally(() => {
+        mediaStreamsLoading = false;
+        if (drawerMode === 'subs' && drawerTitleEl.textContent === 'Subtitle Track') {
+          renderSubtitleDrawer();
+          focusDrawerDefault();
+        }
+      });
+      return;
     }
-    return modal;
+    openDrawer('subs', subtitleButton);
   }
 
   /**
@@ -1623,54 +2462,66 @@ export async function playerScreen(params) {
    * audio selector. `index` is the position (for engine track mapping) while
    * `jellyfinIndex` is the real MediaStreams Index sent back to the server.
    */
-  function sourceAudioTracks() {
-    const streams = (mediaSource?.MediaStreams || []).filter((stream) => stream.Type === 'Audio');
-    return streams
-      .slice()
-      .sort((a, b) => (a.Index ?? 0) - (b.Index ?? 0))
-      .map((stream, position) => {
-        const codec = [String(stream.Codec || '').toUpperCase(), stream.Channels ? `${stream.Channels} ch` : '']
-          .filter(Boolean)
-          .join(' · ');
-        return {
-          type: 'AUDIO',
-          index: position,
-          jellyfinIndex: Number.isInteger(stream.Index) ? stream.Index : position,
-          language: stream.Language || '',
-          title: stream.DisplayTitle || stream.Title || `Audio ${position + 1}`,
-          codec,
-          isDefault: Boolean(stream.IsDefault),
-        };
-      });
+    function sourceAudioTracks() {
+    return currentAudioStreams().map((stream, position) => ({
+      type: 'AUDIO',
+      index: position,
+      position: position + 1,
+      jellyfinIndex: Number.isInteger(stream.Index) ? stream.Index : position,
+      language: stream.Language || '',
+      title: streamTitle(stream, position + 1, 'audio'),
+      codec: stream.Codec || '',
+      profile: stream.Profile || '',
+      channels: stream.Channels,
+      channelLayout: stream.ChannelLayout || '',
+      isDefault: Boolean(stream.IsDefault),
+      isForced: Boolean(stream.IsForced),
+      isExternal: stream.IsExternal === true,
+      detail: audioStreamDetail(stream),
+      raw: stream,
+    }));
   }
 
   /**
-   * Switches audio. Direct play can change embedded tracks in-place when AVPlay
-   * exposes them. HLS transcodes must be restarted because the selected audio is
-   * muxed into the stream by the server, so request a fresh PlaybackInfo with
-   * AudioStreamIndex and reload its TranscodingUrl.
+   * Switches audio. Direct play changes embedded tracks in place when the
+   * player exposes them. HLS transcodes must be restarted because the server
+   * muxes only the selected audio stream into the HLS job, so request fresh
+   * PlaybackInfo with AudioStreamIndex and reload its TranscodingUrl.
    */
   async function selectAudioTrack(track) {
     if (!track || !engine) return false;
 
     if (track.jellyfinIndex == null) {
       // Non-Jellyfin source: the engine track index is all we have.
-      const ok = await engine.selectTrack('AUDIO', track.index);
+      const nativeIndex = Number.isInteger(track.engineIndex) ? track.engineIndex : track.index;
+      const ok = await engine.selectTrack('AUDIO', nativeIndex);
       if (ok) {
-        rememberAudioSelection(track);
-        showToast(`Audio: ${track.title || track.language || track.index}`);
+        selectedAudioEngineIndex = nativeIndex;
+        showToast(`Audio: ${cleanEngineTrackTitle(track, 'audio', (track.position || nativeIndex + 1))}`);
       }
       return ok;
     }
 
-    const engineTracks = engine.audioTracks || [];
-    const isHls = /master\.m3u8/i.test(engine.media?.url || currentUrl || '');
-    if (!isHls && engineTracks.length > 1) {
-      const target = engineTracks[track.index] || engineTracks.find((entry) => entry.index === track.index);
-      if (target && (await engine.selectTrack('AUDIO', target.index))) {
-        rememberAudioSelection(track);
-        showToast(`Audio: ${track.title}`);
-        return true;
+    const streams = currentAudioStreams();
+    const rawStream = streams.find((s) => s.Index === track.jellyfinIndex) || track.raw || null;
+    const isHls = /\.m3u8(\?|$)/i.test(engine.media?.url || currentUrl || '');
+    const nativeTracks = nativeAudioTracks();
+    if (!isHls && nativeTracks.length > 1 && rawStream) {
+      const target = mapAudioStreamToNative(rawStream, streams);
+      if (target) {
+        let ok = await engine.selectTrack('AUDIO', target.index);
+        if (!ok) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          ok = await engine.selectTrack('AUDIO', target.index);
+        }
+        if (ok) {
+          selectedAudioEngineIndex = target.index;
+          selectedAudioIndex = track.jellyfinIndex;
+          if (mediaSource) mediaSource = { ...mediaSource, DefaultAudioStreamIndex: track.jellyfinIndex };
+          rememberAudioSelection(track);
+          showToast(`Audio: ${track.title}`);
+          return true;
+        }
       }
     }
 
@@ -1690,7 +2541,10 @@ export async function playerScreen(params) {
         forceTranscode: true,
         audioStreamIndex: track.jellyfinIndex,
       });
-      if (fresh) mediaSource = fresh;
+      if (fresh) {
+        mediaSource = fresh;
+        mediaStreamsChecked = Boolean(fresh.MediaStreams?.length);
+      }
       currentUrl = jellyfinClient.streamUrl(item.jellyfinId, mediaSource, {
         transcode: true,
         audioStreamIndex: track.jellyfinIndex,
@@ -1703,7 +2557,10 @@ export async function playerScreen(params) {
       if (wasPaused) engine.pause();
       // Only remember the choice once the new stream actually loaded, so a
       // failed switch cannot poison the stored preference.
+      selectedAudioEngineIndex = null;
+      selectedAudioIndex = track.jellyfinIndex;
       rememberAudioSelection(track);
+      if (mediaSource?.MediaStreams?.length) updateSubtitleTracksFromStreams(mediaSource.MediaStreams, subtitleMeta);
       loading.classList.add('hidden');
       jellyfinClient.reportProgress(item.jellyfinId, positionMs, wasPaused).catch(() => {});
       showToast(`Audio: ${track.title}`);
@@ -1716,42 +2573,75 @@ export async function playerScreen(params) {
     }
   }
 
-  function openAudioDialog() {
+  function renderAudioDrawer() {
+    drawerMode = 'audio';
+    drawerTitleEl.textContent = 'Audio Track';
+    drawerSubEl.textContent = 'Choose the spoken language';
+    clear(drawerBodyEl);
+    if (mediaStreamsLoading) {
+      drawerBodyEl.appendChild(h('p', { class: 'drawer-empty', text: 'Loading Jellyfin track metadata…' }));
+      setDrawerFooterCancel();
+      return;
+    }
     const fromSource = sourceAudioTracks();
-    const tracks = fromSource.length ? fromSource : engine?.audioTracks?.length ? engine.audioTracks : audioTracks;
-    const body = h('div');
+    const usingServer = fromSource.length > 0;
+    const fallbackTracks = engine?.audioTracks?.length ? engine.audioTracks : audioTracks;
+    const tracks = usingServer ? fromSource : fallbackTracks;
     if (!tracks.length) {
-      body.appendChild(h('p', { class: 'modal-text', text: 'No selectable audio tracks were reported by the engine.' }));
-    } else {
+      drawerBodyEl.appendChild(h('p', { class: 'drawer-empty', text: 'No selectable audio tracks were reported.' }));
+    } else if (usingServer) {
+      const activeIndex = Number.isInteger(selectedAudioIndex) ? selectedAudioIndex : detectActiveAudioIndex();
       for (const track of tracks) {
-        const meta = [track.codec || '', track.isDefault ? 'Default' : '', `Track ${track.index + 1}`]
-          .filter(Boolean)
-          .join(' · ');
-        body.appendChild(
-          h(
-            'button',
-            {
-              class: 'sub-row',
-              'data-focusable': 'true',
-              onclick: async () => {
-                // Close first so the "Switching audio…" overlay is visible during
-                // the transcode restart.
-                close();
-                await selectAudioTrack(track);
-              },
+        const isActive = activeIndex != null && track.jellyfinIndex === activeIndex;
+        drawerBodyEl.appendChild(
+          drawerRow({
+            id: `audio-${track.jellyfinIndex}`,
+            label: `${track.position} - ${track.title}`,
+            detail: track.detail,
+            selected: isActive,
+            onClick: async () => {
+              closeDrawer();
+              await selectAudioTrack(track);
             },
-            h('span', { class: 'sub-lang', text: track.language || '—' }),
-            h('div', { class: 'sub-row-main' }, h('h4', { text: track.title || `Track ${track.index + 1}` }), h('p', { text: meta })),
-          ),
+          }),
         );
       }
+    } else {
+      const activeEngine = Number.isInteger(selectedAudioEngineIndex) ? selectedAudioEngineIndex : null;
+      tracks.forEach((track, position) => {
+        const isActive = activeEngine != null ? track.index === activeEngine : position === 0;
+        drawerBodyEl.appendChild(
+          drawerRow({
+            id: `audio-engine-${track.index}`,
+            label: cleanEngineTrackTitle(track, 'audio', position + 1),
+            detail: engineTrackDetail(track, 'audio'),
+            selected: isActive,
+            onClick: async () => {
+              closeDrawer();
+              await selectAudioTrack({ ...track, engineIndex: track.index, jellyfinIndex: null, position: position + 1 });
+            },
+          }),
+        );
+      });
     }
-    const modal = showModal({
-      title: 'Audio tracks',
-      body,
-      actions: [{ label: 'Close', primary: true, onClick: (close) => close() }],
-    });
-    const close = () => modal.close();
+    setDrawerFooterCancel();
+  }
+
+  function openAudioDrawer() {
+    const needsFetch = !mediaStreamsChecked && Boolean(jellyfinClient && item?.jellyfinId);
+    if (needsFetch) {
+      mediaStreamsLoading = true;
+      openDrawer('audio', audioButton);
+      ensureJellyfinStreams().finally(() => {
+        mediaStreamsLoading = false;
+        if (drawerMode === 'audio' && drawerTitleEl.textContent === 'Audio Track') {
+          renderAudioDrawer();
+          focusDrawerDefault();
+        }
+      });
+      return;
+    }
+    openDrawer('audio', audioButton);
   }
 
   /* ------------------------------ controls ------------------------------ */
@@ -1770,8 +2660,10 @@ export async function playerScreen(params) {
   function seekBy(delta) {
     if (!engine || live) return;
     engine.seekBy(delta);
+    const target = playbackPositionMs();
     showOSD(delta < 0 ? 'back' : 'chevron', `${delta < 0 ? '−' : '+'}${Math.round(Math.abs(delta) / 1000)}s`);
     setControlsVisible(true);
+    renderTrickplay(target);
   }
 
   function zapChannel(direction) {
@@ -1797,6 +2689,55 @@ export async function playerScreen(params) {
 
   /* ------------------------------ key handling ------------------------------ */
 
+  function drawerFocusables() {
+    return Array.from(drawer.querySelectorAll('[data-focusable]:not(.hidden)')).filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+  }
+
+  function moveDrawerFocus(direction) {
+    const list = drawerFocusables();
+    if (!list.length) return;
+    const idx = list.indexOf(focusManager.current);
+    const next = idx < 0 ? (direction > 0 ? 0 : list.length - 1) : clamp(idx + direction, 0, list.length - 1);
+    focusManager.focus(list[next], { scroll: true });
+  }
+
+  function handleDrawerKey(event, code) {
+    if (isBackEvent(event)) {
+      event.preventDefault();
+      if (drawerTitleEl.textContent === 'Download Subtitles') {
+        renderSubtitleDrawer();
+        focusDrawerDefault();
+      } else {
+        closeDrawer();
+      }
+      return true;
+    }
+    if (isEnterEvent(event)) return false;
+    const cur = focusManager.current;
+    if (code === KEY.UP || code === KEY.DOWN) {
+      event.preventDefault();
+      moveDrawerFocus(code === KEY.UP ? -1 : 1);
+      return true;
+    }
+    if (code === KEY.LEFT || code === KEY.RIGHT) {
+      event.preventDefault();
+      const row = cur?.closest?.('.drawer-offset-row');
+      if (row) {
+        const buttons = Array.from(row.querySelectorAll('[data-focusable]'));
+        const i = buttons.indexOf(cur);
+        const next = buttons[clamp(i + (code === KEY.LEFT ? -1 : 1), 0, buttons.length - 1)];
+        if (next) focusManager.focus(next, { scroll: false });
+        return true;
+      }
+      if (code === KEY.LEFT) closeDrawer();
+      return true;
+    }
+    return true;
+  }
+
   function handleKey(event) {
     const code = keyCode(event);
     const typing =
@@ -1814,39 +2755,45 @@ export async function playerScreen(params) {
       return false;
     }
 
+    // The right-side drawer traps focus until Back/Cancel or Left returns to the OSD.
+    if (drawerMode && !isMediaKey(code, 'playpause')) {
+      return handleDrawerKey(event, code);
+    }
+
+    // Any key while the OSD is shown restarts its hide timer (Moonfin behavior).
+    if (controlsVisible) setControlsVisible(true);
+
     if (isBackEvent(event)) {
       event.preventDefault();
-      if (controlsVisible) setControlsVisible(false);
+      if (drawerMode) closeDrawer();
+      else if (controlsVisible) setControlsVisible(false);
       else leave();
       return true;
     }
 
-    if (
-      code === KEY.MEDIA_PLAY_PAUSE ||
-      code === KEY.MEDIA_PLAY ||
-      code === KEY.MEDIA_PAUSE ||
-      isEnterEvent(event) ||
-      code === 32
-    ) {
-      if (isEnterEvent(event) && controlsVisible && document.activeElement?.matches?.('[data-focusable]') && document.activeElement !== timeline) {
-        return false; // allow focused control activation
-      }
+    if (isMediaKey(code, 'playpause') || isPlayPauseKey(code)) {
       event.preventDefault();
       togglePlay();
       return true;
     }
 
-    if (code === KEY.MEDIA_FF) {
+    if (isPlayPauseKey(code) || code === 32) {
+      event.preventDefault();
+      togglePlay();
+      return true;
+    }
+
+    if (isMediaKey(code, 'ff')) {
       event.preventDefault();
       seekBy(prefs.get('seekForwardMs'));
       return true;
     }
-    if (code === KEY.MEDIA_RW) {
+    if (isMediaKey(code, 'rw')) {
       event.preventDefault();
       seekBy(-prefs.get('seekBackMs'));
       return true;
     }
-    if (code === KEY.MEDIA_STOP) {
+    if (isMediaKey(code, 'stop')) {
       event.preventDefault();
       leave();
       return true;
@@ -1859,14 +2806,29 @@ export async function playerScreen(params) {
     }
 
     if (code === KEY.LEFT || code === KEY.RIGHT) {
-      // When controls are visible and focus is on the timeline, seek; otherwise move focus.
+      // Timeline focus seeks with Left/Right; the button row moves inside the row.
       if (controlsVisible && focusManager.current === timeline) {
         event.preventDefault();
         seekBy(code === KEY.LEFT ? -prefs.get('seekBackMs') : prefs.get('seekForwardMs'));
         return true;
       }
-      if (controlsVisible && focusManager.current && focusManager.current !== timeline) {
-        return false; // focus manager moves between controls
+      if (controlsVisible && focusManager.current && controls.contains(focusManager.current)) {
+        const cur = focusManager.current;
+        event.preventDefault();
+        if (cur === skipButton) {
+          if (code === KEY.LEFT) {
+            if (!live) focusManager.focus(timeline, { scroll: false });
+            else focusBottomControl();
+          }
+          return true;
+        }
+        if (cur === backButton) return true;
+        const moved = focusManager.move(code === KEY.LEFT ? 'left' : 'right');
+        // Right at the last button reaches the skip prompt when it is shown.
+        if (!moved && code === KEY.RIGHT && !skipButton.classList.contains('hidden')) {
+          focusManager.focus(skipButton, { scroll: false });
+        }
+        return true;
       }
       event.preventDefault();
       if (!live) seekBy(code === KEY.LEFT ? -prefs.get('seekBackMs') : prefs.get('seekForwardMs'));
@@ -1880,13 +2842,12 @@ export async function playerScreen(params) {
         setControlsVisible(true, { focus: true });
         return true;
       }
-
       const cur = focusManager.current;
       if (cur && playerButtonsEl?.contains(cur)) {
-        lastBottomControl = cur;
+        lastBottomControl.el = cur;
       }
 
-      const canFocusTimeline = !live && timeline.isConnected;
+      const canFocusTimeline = !live && timeline.isConnected && timeline.hasAttribute('data-focusable');
       if (cur === backButton) {
         if (code === KEY.DOWN) {
           if (canFocusTimeline) focusManager.focus(timeline, { scroll: false });
@@ -1894,9 +2855,12 @@ export async function playerScreen(params) {
         }
       } else if (cur === timeline) {
         if (code === KEY.UP) {
-          focusManager.focus(backButton, { scroll: false });
+          if (!skipButton.classList.contains('hidden')) focusManager.focus(skipButton, { scroll: false });
+          else focusManager.focus(backButton, { scroll: false });
         } else {
-          focusBottomControl();
+          // Moonfin: Down from the progress bar lands on Play/Pause.
+          focusManager.focus(playButton, { scroll: false });
+          lastBottomControl.el = playButton;
         }
       } else if (cur && playerButtonsEl?.contains(cur)) {
         if (code === KEY.UP) {
@@ -1913,6 +2877,23 @@ export async function playerScreen(params) {
 
       setControlsVisible(true);
       return true;
+    }
+
+    if (isEnterEvent(event)) {
+      if (!controlsVisible) {
+        event.preventDefault();
+        setControlsVisible(true, { focus: true });
+        return true;
+      }
+      const active = document.activeElement;
+      if (active && active.matches?.('[data-focusable]') && active !== timeline && controls.contains(active)) {
+        return false; // let the focused control click itself
+      }
+      if (active === timeline) {
+        event.preventDefault();
+        togglePlay();
+        return true;
+      }
     }
 
     return false;

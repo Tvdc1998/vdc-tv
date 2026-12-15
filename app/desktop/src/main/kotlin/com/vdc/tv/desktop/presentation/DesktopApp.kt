@@ -31,9 +31,12 @@ import com.vdc.tv.desktop.presentation.detail.ItemDetailScreen
 import com.vdc.tv.desktop.presentation.home.HomeScreen
 import com.vdc.tv.desktop.presentation.media.MediaScreen
 import com.vdc.tv.desktop.presentation.player.DesktopPlayerScreen
+import com.vdc.tv.desktop.presentation.player.DesktopSystemPlayerScreen
 import com.vdc.tv.desktop.presentation.profile.ProfileSwitcherScreen
 import com.vdc.tv.desktop.presentation.search.SearchScreen
 import com.vdc.tv.desktop.presentation.settings.SettingsScreen
+import com.vdc.tv.desktop.util.Timber
+import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.UserDto
 import java.util.UUID
@@ -52,6 +55,7 @@ fun DesktopApp(
     deps: DesktopDependencies,
     windowState: WindowState? = null,
     searchShortcutToken: Int = 0,
+    mainWindow: java.awt.Window? = null,
 ) {
     var setupComplete by remember {
         mutableStateOf(deps.serverDatabase.getServers().isNotEmpty())
@@ -60,6 +64,32 @@ fun DesktopApp(
     var selectedLibraryId by remember { mutableStateOf<UUID?>(null) }
     var viewingItemId by remember { mutableStateOf<UUID?>(null) }
     var playingItem by remember { mutableStateOf<Triple<BaseItemDto, Long, String?>?>(null) }
+    val playScope = rememberCoroutineScope()
+
+    /**
+     * Opens the player with an item that can really play.
+     *
+     * A series or a season has no video file of its own. Asking Jellyfin for a stream of a series
+     * returns HTTP 400, and the player then stays at 0:00. Such items are resolved to an episode
+     * before the player starts.
+     */
+    fun playItem(dto: BaseItemDto, resumeTicks: Long, mediaSourceId: String?) {
+        playScope.launch {
+            val playable = try {
+                deps.mediaRepository.resolvePlayableItem(dto)
+            } catch (e: Exception) {
+                Timber.e(e, "Could not resolve a playable item for '${dto.name}'")
+                dto
+            }
+            val sameItem = playable.id == dto.id
+            Timber.i("Play request for '${dto.name}' -> playing '${playable.name}' (${playable.type})")
+            playingItem = Triple(
+                playable,
+                if (sameItem) resumeTicks else (playable.userData?.playbackPositionTicks ?: 0L),
+                if (sameItem) mediaSourceId else null,
+            )
+        }
+    }
     var showProfileSwitcher by remember { mutableStateOf(false) }
     var profileRevision by remember { mutableStateOf(0) }
     var activeProfile by remember { mutableStateOf<UserDto?>(null) }
@@ -230,11 +260,24 @@ fun DesktopApp(
                 key(profileRevision) {
                 if (playingItem != null) {
                     val (playDto, resumeTicks, playMediaSourceId) = playingItem!!
+                    if (deps.appPreferences.playerEngine == "system") {
+                        DesktopSystemPlayerScreen(
+                            item = playDto,
+                            mediaRepository = deps.mediaRepository,
+                            onClosePlayer = {
+                                if (windowState?.placement == WindowPlacement.Fullscreen) {
+                                    windowState.placement = WindowPlacement.Floating
+                                }
+                                playingItem = null
+                            },
+                        )
+                    } else {
                     DesktopPlayerScreen(
                         item = playDto,
                         mediaSourceId = playMediaSourceId,
                         resumePositionTicks = resumeTicks,
                         mediaRepository = deps.mediaRepository,
+                        parentWindow = mainWindow,
                         hwdec = deps.appPreferences.playerMpvHwdec,
                         isFullscreen = windowState?.placement == WindowPlacement.Fullscreen,
                         onToggleFullscreen = {
@@ -253,10 +296,11 @@ fun DesktopApp(
                             playingItem = null
                         },
                         onPlayNext = { nextDto ->
-                            playingItem = Triple(nextDto, 0L, null)
+                            playItem(nextDto, 0L, null)
                         },
                         showSkipButton = deps.appPreferences.playerMediaSegmentsSkipButton,
                     )
+                    }
                 } else if (viewingItemId != null) {
                     ItemDetailScreen(
                         itemId = viewingItemId!!,
@@ -264,7 +308,7 @@ fun DesktopApp(
                         onBackClick = { viewingItemId = null },
                         onItemClick = { newItemId -> viewingItemId = newItemId },
                         onPlayClick = { itemToPlay, resumeTicks, mediaSourceId ->
-                            playingItem = Triple(itemToPlay, resumeTicks, mediaSourceId)
+                            playItem(itemToPlay, resumeTicks, mediaSourceId)
                         },
                     )
                 } else {
@@ -275,7 +319,7 @@ fun DesktopApp(
                                 appPreferences = deps.appPreferences,
                                 onItemClick = { itemId -> viewingItemId = itemId },
                                 onPlayClick = { itemToPlay, resumeTicks ->
-                                    playingItem = Triple(itemToPlay, resumeTicks, null)
+                                    playItem(itemToPlay, resumeTicks, null)
                                 },
                                 onLibraryClick = { libId, _ ->
                                     selectedLibraryId = libId

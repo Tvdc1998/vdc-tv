@@ -463,6 +463,14 @@ export class AvPlayEngine extends BaseEngine {
     this.seek(this.timeMs + delta);
   }
 
+  setPlaybackRate(rate) {
+    try {
+      if (typeof this.avplay?.setSpeed === 'function') this.avplay.setSpeed(rate);
+    } catch {
+      /* firmware may not support speed */
+    }
+  }
+
   setVolume(value) {
     this.volume = clamp(value, 0, 100);
     try {
@@ -742,8 +750,30 @@ export class Html5Engine extends BaseEngine {
     }
 
     if (media.poster) this.video.poster = media.poster;
-    this.video.load();
+
+    if (!this.hls) {
+      // Direct file or native HLS: reset the element once before playback.
+      this.video.load();
+    }
+    // HLS.js already owns a MediaSource after attachMedia(). Calling video.load()
+    // here detaches it again and the picture never appears (black player). Wait
+    // for the first decodable frame instead, then start playback.
+    if (this.hls) await this.waitForCanPlay();
     await this.play();
+  }
+
+  /** Resolves when the element can start playback (or after a timeout). */
+  waitForCanPlay(timeoutMs = 12_000) {
+    if (this.video.readyState >= 3) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.video.removeEventListener('canplay', done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this.video.addEventListener('canplay', done);
+    });
   }
 
   async play() {
@@ -751,7 +781,10 @@ export class Html5Engine extends BaseEngine {
       await this.video.play();
       this.setState('playing');
     } catch (err) {
-      if (err?.name === 'NotSupportedError' || this.video.error) {
+      // Only a real media-element error is fatal. A play() called before HLS.js
+      // has data rejects with NotSupportedError on WebViews; that is not a
+      // broken stream and must not tear the player down.
+      if (this.video.error || (err?.name === 'NotSupportedError' && !this.hls)) {
         this.setState('error');
         const mediaErr = new Error(err?.message || this.video.error?.message || 'Unsupported media format');
         this.emit('error', mediaErr);

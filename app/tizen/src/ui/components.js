@@ -45,6 +45,12 @@ const ICONS = {
   image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-4 4-3-3-6 5"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  rewind: '<path d="M11 19V5l-8 7z"/><path d="M21 19V5l-8 7z"/>',
+  forward: '<path d="M13 5v14l8-7z"/><path d="M3 5v14l8-7z"/>',
+  restart: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>',
+  next: '<path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/>',
+  chapters: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  stats: '<path d="M4 20V11M10 20V4M16 20v-8M22 20H2"/>',
 };
 
 export function icon(name, className = 'ico') {

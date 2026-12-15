@@ -32,6 +32,7 @@ dependencies {
     // Image loading (Coil for Compose Multiplatform)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.network.cache.control)
 
     // Navigation (Compose Multiplatform navigation)
     implementation("org.jetbrains.androidx.navigation:navigation-compose:2.8.0-alpha13")

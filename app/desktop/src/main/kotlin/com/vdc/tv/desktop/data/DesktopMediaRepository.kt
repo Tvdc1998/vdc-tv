@@ -4,8 +4,13 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import org.jellyfin.sdk.model.api.AuthenticateUserByName
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -20,7 +25,6 @@ import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.VideoRangeType
 import org.jellyfin.sdk.model.api.SortOrder
-import org.jellyfin.sdk.model.api.DeviceProfile
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
 import org.jellyfin.sdk.model.api.PlaybackStartInfo
 import org.jellyfin.sdk.model.api.PlaybackProgressInfo
@@ -100,6 +104,17 @@ class DesktopMediaRepository(
     private val appPreferences: DesktopAppPreferences,
     private val serverDatabase: DesktopServerDatabase,
 ) {
+    /** Disk cache for Jellyfin JSON answers, so a repeat visit does not wait on the server. */
+    private val jsonCache = DesktopJsonCache(
+        java.io.File(java.io.File(System.getProperty("user.home"), ".vdc-tv/cache"), "api")
+    )
+
+    /** Used to refresh cached answers in the background, after the screen already got its data. */
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** A cached answer younger than this is used as-is; an older one is refreshed in the background. */
+    private val jsonCacheMaxAgeMillis = 60_000L
+
     val baseUrl: String
         get() = jellyfinApi.api.baseUrl.orEmpty().trimEnd('/')
 
@@ -588,43 +603,57 @@ class DesktopMediaRepository(
     /**
      * Fetches user media libraries/views (e.g., Movies, TV Shows, Music, etc.).
      */
-    suspend fun getUserViews(): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.viewsApi.getUserViews(userId = uid)
-            val items = response.content.items
-            Timber.i("getUserViews(userId=$uid) returned ${items.size} libraries: ${items.map { it.name }}")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load user views for userId $uid: ${e.message}")
-            throw e
+        suspend fun getUserViews(): List<BaseItemDto> = cachedJson(
+        key = "views",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.viewsApi.getUserViews(userId = uid)
+                val items = response.content.items
+                Timber.i("getUserViews(userId=$uid) returned ${items.size} libraries: ${items.map { it.name } }")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load user views for userId $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
     /**
      * Fetches items to continue watching.
      */
-    suspend fun getResumeItems(limit: Int = 12): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.itemsApi.getResumeItems(
-                userId = uid,
-                limit = limit,
-                fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
-            )
-            val items = response.content.items
-            Timber.i("getResumeItems(userId=$uid) returned ${items.size} items")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load resume items for userId $uid: ${e.message}")
-            throw e
+    suspend fun getResumeItems(limit: Int = 12): List<BaseItemDto> = cachedJson(
+        key = "resume/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.itemsApi.getResumeItems(
+                    userId = uid,
+                    limit = limit,
+                    fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
+                )
+                val items = response.content.items
+                Timber.i("getResumeItems(userId=$uid) returned ${items.size} items")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load resume items for userId $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
     /**
      * Fetches next up episodes.
      */
-    suspend fun getNextUp(limit: Int = 12): List<BaseItemDto> = withContext(Dispatchers.IO) {
+    suspend fun getNextUp(limit: Int = 12): List<BaseItemDto> = cachedJson(
+        key = "nextup/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
         val uid = requireUserId()
         try {
             // Safety net: hide any episode that is already in Continue Watching.
@@ -651,26 +680,32 @@ class DesktopMediaRepository(
             Timber.e(e, "Failed to load next up items for userId $uid: ${e.message}")
             throw e
         }
+        }
     }
 
     /**
      * Fetches latest added items.
      */
-    suspend fun getLatestItems(parentId: UUID? = null, limit: Int = 16): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.userLibraryApi.getLatestMedia(
-                userId = uid,
-                parentId = parentId,
-                limit = limit,
-                fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
-            )
-            val items = response.content
-            Timber.i("getLatestMedia(userId=$uid, parentId=$parentId) returned ${items.size} items")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load latest items for userId $uid: ${e.message}")
-            throw e
+    suspend fun getLatestItems(parentId: UUID? = null, limit: Int = 16): List<BaseItemDto> = cachedJson(
+        key = "latest/$parentId/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.userLibraryApi.getLatestMedia(
+                    userId = uid,
+                    parentId = parentId,
+                    limit = limit,
+                    fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
+                )
+                val items = response.content
+                Timber.i("getLatestMedia(userId=$uid, parentId=$parentId) returned ${items.size} items")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load latest items for userId $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
@@ -678,24 +713,29 @@ class DesktopMediaRepository(
      * Fetches the newest items of a single type (for the configurable "Latest Movies" /
      * "Latest Shows" Home rows).
      */
-    suspend fun getLatestByKind(kind: BaseItemKind, limit: Int = 20): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.itemsApi.getItems(
-                userId = uid,
-                includeItemTypes = listOf(kind),
-                recursive = true,
-                sortBy = listOf(ItemSortBy.DATE_CREATED),
-                sortOrder = listOf(SortOrder.DESCENDING),
-                limit = limit,
-                fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
-            )
-            val items = response.content.items
-            Timber.i("getLatestByKind(userId=$uid, kind=$kind) returned ${items.size} items")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load latest ${kind.name} items for user $uid: ${e.message}")
-            throw e
+    suspend fun getLatestByKind(kind: BaseItemKind, limit: Int = 20): List<BaseItemDto> = cachedJson(
+        key = "latest-kind/${kind.name}/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.itemsApi.getItems(
+                    userId = uid,
+                    includeItemTypes = listOf(kind),
+                    recursive = true,
+                    sortBy = listOf(ItemSortBy.DATE_CREATED),
+                    sortOrder = listOf(SortOrder.DESCENDING),
+                    limit = limit,
+                    fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
+                )
+                val items = response.content.items
+                Timber.i("getLatestByKind(userId=$uid, kind=$kind) returned ${items.size} items")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load latest ${kind.name} items for user $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
@@ -753,28 +793,33 @@ class DesktopMediaRepository(
      * Deliberately restricted to top-level [BaseItemKind.MOVIE] and [BaseItemKind.SERIES] so the
      * banner never shows individual episode titles. Unplayed items are preferred, newest first.
      */
-    suspend fun getFeaturedItems(limit: Int = 6): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.itemsApi.getItems(
-                userId = uid,
-                includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
-                recursive = true,
-                sortBy = listOf(ItemSortBy.DATE_CREATED),
-                sortOrder = listOf(SortOrder.DESCENDING),
-                filters = listOf(ItemFilter.IS_UNPLAYED),
-                limit = limit,
-                fields = listOf(
-                    ItemFields.OVERVIEW,
-                    ItemFields.GENRES,
-                ),
-            )
-            val items = response.content.items
-            Timber.i("getFeaturedItems(userId=$uid) returned ${items.size} movie/series items")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load featured items for user $uid: ${e.message}")
-            throw e
+    suspend fun getFeaturedItems(limit: Int = 6): List<BaseItemDto> = cachedJson(
+        key = "featured/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.itemsApi.getItems(
+                    userId = uid,
+                    includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+                    recursive = true,
+                    sortBy = listOf(ItemSortBy.DATE_CREATED),
+                    sortOrder = listOf(SortOrder.DESCENDING),
+                    filters = listOf(ItemFilter.IS_UNPLAYED),
+                    limit = limit,
+                    fields = listOf(
+                        ItemFields.OVERVIEW,
+                        ItemFields.GENRES,
+                    ),
+                )
+                val items = response.content.items
+                Timber.i("getFeaturedItems(userId=$uid) returned ${items.size} movie/series items")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load featured items for user $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
@@ -802,24 +847,29 @@ class DesktopMediaRepository(
     /**
      * Fetches a randomized selection of Movies and Series for a genre Home row.
      */
-    suspend fun getItemsByGenre(genre: String, limit: Int = 20): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        val uid = requireUserId()
-        try {
-            val response = jellyfinApi.itemsApi.getItems(
-                userId = uid,
-                genres = listOf(genre),
-                includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
-                recursive = true,
-                sortBy = listOf(ItemSortBy.RANDOM),
-                limit = limit,
-                fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
-            )
-            val items = response.content.items
-            Timber.i("getItemsByGenre(userId=$uid, genre='$genre') returned ${items.size} items")
-            items
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to load genre items for '$genre', user $uid: ${e.message}")
-            throw e
+    suspend fun getItemsByGenre(genre: String, limit: Int = 20): List<BaseItemDto> = cachedJson(
+        key = "genre/$genre/$limit",
+        serializer = ListSerializer(BaseItemDto.serializer()),
+    ) {
+        withContext(Dispatchers.IO) {
+            val uid = requireUserId()
+            try {
+                val response = jellyfinApi.itemsApi.getItems(
+                    userId = uid,
+                    genres = listOf(genre),
+                    includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+                    recursive = true,
+                    sortBy = listOf(ItemSortBy.RANDOM),
+                    limit = limit,
+                    fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.OVERVIEW),
+                )
+                val items = response.content.items
+                Timber.i("getItemsByGenre(userId=$uid, genre='$genre') returned ${items.size} items")
+                items
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to load genre items for '$genre', user $uid: ${e.message}")
+                throw e
+            }
         }
     }
 
@@ -1472,16 +1522,7 @@ class DesktopMediaRepository(
                     itemId = itemId,
                     data = PlaybackInfoDto(
                         userId = uid,
-                        deviceProfile = DeviceProfile(
-                            name = "Direct play all",
-                            maxStaticBitrate = 1_000_000_000,
-                            maxStreamingBitrate = 1_000_000_000,
-                            codecProfiles = emptyList(),
-                            containerProfiles = emptyList(),
-                            directPlayProfiles = emptyList(),
-                            transcodingProfiles = emptyList(),
-                            subtitleProfiles = emptyList(),
-                        ),
+                        deviceProfile = DesktopDirectPlayProfile.build(),
                     ),
                 ).content
                 resolvedMediaSourceId = playbackInfo.mediaSources.firstOrNull()?.id
@@ -1491,23 +1532,48 @@ class DesktopMediaRepository(
             }
         }
 
-        try {
-            val url = jellyfinApi.videosApi.getVideoStreamUrl(
-                itemId = itemId,
-                static = true,
-                mediaSourceId = resolvedMediaSourceId,
-            )
-            val token = accessToken
-            if (token != null && !url.contains("ApiKey=") && !url.contains("api_key=")) {
-                val sep = if (url.contains("?")) "&" else "?"
-                // Jellyfin 12 only accepts the capitalised ApiKey query parameter.
-                "$url${sep}ApiKey=$token"
-            } else {
-                url
+        // Always build the URL here. The SDK helper added parameters the server rejects with
+        // HTTP 400 (streamOptions={}, enableAudioVbrEncoding=true) when it was used as fallback.
+        val url = getVideoStreamUrl(itemId, resolvedMediaSourceId)
+        Timber.i("Direct play stream URL for $itemId: $url")
+        url
+    }
+
+    /**
+     * Returns an item that a player can really open.
+     *
+     * A series or a season has no video file of its own: asking Jellyfin for a stream of a series
+     * fails with HTTP 400, and the player then stays at 0:00. For those items this picks the first
+     * unwatched episode (or the first episode when everything is watched).
+     */
+    suspend fun resolvePlayableItem(item: BaseItemDto): BaseItemDto = withContext(Dispatchers.IO) {
+        when (item.type) {
+            BaseItemKind.SERIES -> {
+                val seasons = try { getSeasons(item.id) } catch (e: Exception) { emptyList() }
+                    .sortedBy { it.indexNumber ?: 0 }
+                val episodes = seasons.flatMap { season ->
+                    try { getEpisodes(item.id, season.id) } catch (e: Exception) { emptyList() }
+                }
+                val next = episodes.firstOrNull { it.userData?.played != true } ?: episodes.firstOrNull()
+                if (next != null) {
+                    Timber.i("Series '${item.name}' resolves to episode '${next.name}'")
+                    next
+                } else {
+                    Timber.w("Series '${item.name}' has no episodes to play")
+                    item
+                }
             }
-        } catch (e: Exception) {
-            Timber.w(e, "videosApi.getVideoStreamUrl failed, using manual static URL")
-            getVideoStreamUrl(itemId, resolvedMediaSourceId)
+            BaseItemKind.SEASON -> {
+                val seriesId = item.seriesId ?: item.parentId
+                val episodes = if (seriesId != null) {
+                    try { getEpisodes(seriesId, item.id) } catch (e: Exception) { emptyList() }
+                } else {
+                    emptyList()
+                }
+                val next = episodes.firstOrNull { it.userData?.played != true } ?: episodes.firstOrNull()
+                next ?: item
+            }
+            else -> item
         }
     }
 
@@ -1517,11 +1583,14 @@ class DesktopMediaRepository(
     fun getVideoStreamUrl(itemId: UUID, mediaSourceId: String? = null): String {
         val base = baseUrl
         val token = accessToken
-        // Jellyfin 10.10+ expects Static=true and the camelCase mediaSourceId;
-        // Jellyfin 12 only accepts the capitalised ApiKey query parameter.
+        // Jellyfin expects Static=true and a mediaSourceId. Without a mediaSourceId the server
+        // answers 400 for many files, and MPV then never reports a position.
+        // Fall back to the item id: Jellyfin uses the item id as the media source id by default.
+        val resolvedSourceId = mediaSourceId?.takeIf { it.isNotBlank() }
+            ?: itemId.toString().replace("-", "")
         val params = buildList {
             add("Static=true")
-            if (!mediaSourceId.isNullOrBlank()) add("mediaSourceId=$mediaSourceId")
+            add("mediaSourceId=$resolvedSourceId")
             if (token != null) add("ApiKey=$token")
         }.joinToString("&")
         return "$base/Videos/$itemId/stream?$params"
@@ -1582,6 +1651,8 @@ class DesktopMediaRepository(
             jellyfinApi.playStateApi.reportPlaybackStopped(
                 PlaybackStopInfo(itemId = itemId, positionTicks = positionTicks, failed = false)
             )
+            // The watch state changed, so cached Home rows must not be shown again.
+            jsonCache.clear()
             Timber.i("Reported playback stop for $itemId at position $positionTicks")
         } catch (e: Exception) {
             Timber.e(e, "Failed reporting playback stop for $itemId")
@@ -1594,6 +1665,60 @@ class DesktopMediaRepository(
         .writeTimeout(30_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
         .build()
     private val jsonParser = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Returns a cached JSON answer when one exists, otherwise fetches it from the server.
+     *
+     * An answer older than [jsonCacheMaxAgeMillis] is returned at once and refreshed in the
+     * background, so a screen opens fast and the next visit sees the new data.
+     */
+    private suspend fun <T> cachedJson(
+        key: String,
+        serializer: KSerializer<T>,
+        fetch: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
+        if (!appPreferences.apiCache) return@withContext fetch()
+        val uid = userId ?: return@withContext fetch()
+
+        val fullKey = "$uid/$key"
+        val entry = jsonCache.read(fullKey)
+        if (entry == null) {
+            val value = fetch()
+            storeInJsonCache(fullKey, serializer, value)
+            return@withContext value
+        }
+
+        val cachedValue = try {
+            jsonParser.decodeFromString(serializer, entry.payload)
+        } catch (e: Exception) {
+            Timber.w(e, "Cached answer for '$key' is unreadable, fetching it again")
+            val value = fetch()
+            storeInJsonCache(fullKey, serializer, value)
+            return@withContext value
+        }
+
+        if (System.currentTimeMillis() - entry.savedAtMillis > jsonCacheMaxAgeMillis) {
+            backgroundScope.launch {
+                try {
+                    storeInJsonCache(fullKey, serializer, fetch())
+                } catch (e: Exception) {
+                    Timber.w(e, "Background refresh failed for '$key': ${e.message}")
+                }
+            }
+        }
+        cachedValue
+    }
+
+    private fun <T> storeInJsonCache(key: String, serializer: KSerializer<T>, value: T) {
+        try {
+            jsonCache.write(key, jsonParser.encodeToString(serializer, value))
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to cache answer for '$key': ${e.message}")
+        }
+    }
+
+    /** Drops all cached JSON answers, for example after playback changed the watch state. */
+    fun clearJsonCache() = jsonCache.clear()
 
     /**
      * Normalizes 2-letter / 3-letter codes to Jellyfin's ISO-639-2/B codes used in settings/languages.xml
@@ -1720,16 +1845,7 @@ class DesktopMediaRepository(
                     itemId = itemId,
                     data = PlaybackInfoDto(
                         userId = uid,
-                        deviceProfile = DeviceProfile(
-                            name = "Direct play all",
-                            maxStaticBitrate = 1_000_000_000,
-                            maxStreamingBitrate = 1_000_000_000,
-                            codecProfiles = emptyList(),
-                            containerProfiles = emptyList(),
-                            directPlayProfiles = emptyList(),
-                            transcodingProfiles = emptyList(),
-                            subtitleProfiles = emptyList(),
-                        ),
+                        deviceProfile = DesktopDirectPlayProfile.build(),
                     ),
                 ).content.mediaSources
             } catch (e: Exception) {

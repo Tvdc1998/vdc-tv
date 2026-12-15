@@ -490,23 +490,23 @@ class JellyfinRepositoryImpl(
 
     override suspend fun getSegments(itemId: UUID): List<FindroidSegment> =
         withContext(Dispatchers.IO) {
-            val databaseSegments = database.getSegments(itemId).map { it.toFindroidSegment() }
-
-            if (databaseSegments.isNotEmpty()) {
-                return@withContext databaseSegments
-            }
-
+            // Ask the server first, so stale cached segments are never used
             try {
                 val apiSegments =
                     jellyfinApi.mediaSegmentsApi.getItemSegments(itemId).content.items.map {
                         it.toFindroidSegment()
                     }
 
+                Timber.tag("SegmentInfo").d("Server segments for %s: %s", itemId, apiSegments)
                 return@withContext apiSegments
             } catch (e: Exception) {
-                Timber.e(e)
-                return@withContext emptyList()
+                Timber.tag("SegmentInfo").w(e, "Server segments failed for %s", itemId)
             }
+
+            // Fall back to the cached segments of downloaded items
+            val databaseSegments = database.getSegments(itemId).map { it.toFindroidSegment() }
+            Timber.tag("SegmentInfo").d("Cached segments for %s: %s", itemId, databaseSegments)
+            databaseSegments
         }
 
     override suspend fun getTrickplayData(itemId: UUID, width: Int, index: Int): ByteArray? =

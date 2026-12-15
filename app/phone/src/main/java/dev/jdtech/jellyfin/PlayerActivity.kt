@@ -140,6 +140,8 @@ class PlayerActivity : BasePlayerActivity() {
         val subtitleSyncButton = binding.playerView.findViewById<ImageButton>(R.id.btn_subtitle_sync)
         val speedButton = binding.playerView.findViewById<ImageButton>(R.id.btn_speed)
         skipSegmentButton = binding.playerView.findViewById(R.id.btn_skip_segment)
+        // Hidden by default, only shown while a segment window is active
+        skipSegmentButton.isVisible = false
         val pipButton = binding.playerView.findViewById<ImageButton>(R.id.btn_pip)
         val lockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_lockview)
         val unlockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_unlock)
@@ -190,7 +192,10 @@ class PlayerActivity : BasePlayerActivity() {
 
                             binding.playerView.setControllerVisibilityListener(
                                 PlayerView.ControllerVisibilityListener { visibility ->
-                                    if (skipButtonTimeoutExpired && currentSegment != null) {
+                                    if (currentSegment == null) {
+                                        // No active segment, keep the button hidden
+                                        skipSegmentButton.isVisible = false
+                                    } else if (skipButtonTimeoutExpired) {
                                         skipSegmentButton.visibility = visibility
                                     }
                                 }

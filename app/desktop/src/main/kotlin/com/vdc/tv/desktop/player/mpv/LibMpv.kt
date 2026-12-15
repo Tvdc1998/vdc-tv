@@ -44,33 +44,86 @@ interface LibMpv : Library {
         const val MPV_EVENT_QUEUE_OVERFLOW = 24
         const val MPV_EVENT_HOOK = 25
 
-        fun load(): LibMpv {
-            // Search paths:
-            // 1. D:\build\vdc-tv2
-            // 2. Current working directory
-            // 3. User home / App dir
-            // 4. System PATH
-            val searchPaths = listOf(
-                "D:\\build\\vdc-tv2",
-                System.getProperty("user.dir"),
-                File(System.getProperty("user.home"), ".vdc-tv").absolutePath,
-            )
+        private val isWindows: Boolean =
+            System.getProperty("os.name").orEmpty().lowercase().contains("win")
 
-            for (path in searchPaths) {
-                val dll = File(path, "libmpv-2.dll")
-                if (dll.exists()) {
-                    Timber.i("Found libmpv at: ${dll.absolutePath}")
-                    try {
-                        return Native.load(dll.absolutePath, LibMpv::class.java) as LibMpv
-                    } catch (e: Throwable) {
-                        Timber.e(e, "Failed loading libmpv from ${dll.absolutePath}")
+        /** File name of the libmpv library for the current operating system. */
+        val libraryFileName: String = if (isWindows) "libmpv-2.dll" else "libmpv.so.2"
+
+        @Volatile
+        private var cached: LibMpv? = null
+
+        @Volatile
+        private var loadFailure: String? = null
+
+        /**
+         * Folders searched for [libraryFileName], in order:
+         * 1. the folder of the running program (next to `VdC-TV.exe`)
+         * 2. the app resources folder of a packaged Compose app
+         * 3. the current working directory
+         * 4. `~/.vdc-tv`
+         * 5. the development build folder
+         */
+        fun searchFolders(): List<String> = buildList {
+            runCatching {
+                ProcessHandle.current().info().command().orElse(null)
+            }.getOrNull()?.let { command ->
+                java.io.File(command).parentFile?.let { add(it.absolutePath) }
+            }
+            System.getProperty("compose.application.resources.dir")?.let { add(it) }
+            runCatching { java.io.File("").absolutePath }.getOrNull()?.let { add(it) }
+            System.getProperty("user.dir")?.let { add(it) }
+            System.getProperty("user.home")?.let { add(java.io.File(it, ".vdc-tv").absolutePath) }
+            add("D:\\build\\vdc-tv2")
+        }.filter { it.isNotBlank() }.distinct()
+
+        /** `true` when the libmpv library can be loaded. */
+        fun isAvailable(): Boolean = try {
+            load()
+            true
+        } catch (e: Throwable) {
+            false
+        }
+
+        /** Explains where to put the library when it cannot be loaded. */
+        fun missingLibraryMessage(): String = buildString {
+            append("The MPV library '$libraryFileName' was not found.\n\n")
+            append("Put it next to VdC-TV.exe (or in %USERPROFILE%\\.vdc-tv on Windows), then start the app again.\n\n")
+            append("Searched in:\n")
+            searchFolders().forEach { append("  - ").append(it).append('\n') }
+            loadFailure?.let { append("\nLast error: ").append(it) }
+        }
+
+        fun load(): LibMpv {
+            cached?.let { return it }
+            synchronized(this) {
+                cached?.let { return it }
+
+                for (path in searchFolders()) {
+                    val file = java.io.File(path, libraryFileName)
+                    if (file.exists()) {
+                        Timber.i("Found libmpv at: ${file.absolutePath}")
+                        try {
+                            return Native.load(file.absolutePath, LibMpv::class.java).also {
+                                cached = it
+                            }
+                        } catch (e: Throwable) {
+                            Timber.e(e, "Failed loading libmpv from ${file.absolutePath}")
+                            loadFailure = e.message
+                        }
                     }
                 }
-            }
 
-            // Fallback to library name resolution (system PATH)
-            Timber.i("Loading libmpv-2 via system PATH")
-            return Native.load("libmpv-2", LibMpv::class.java) as LibMpv
+                // Fallback to library name resolution (system PATH)
+                Timber.i("Loading mpv-2 via system PATH")
+                return try {
+                    Native.load("mpv-2", LibMpv::class.java).also { cached = it }
+                } catch (e: Throwable) {
+                    loadFailure = e.message
+                    Timber.e(e, "libmpv is not on the system PATH either")
+                    throw IllegalStateException(missingLibraryMessage(), e)
+                }
+            }
         }
     }
 

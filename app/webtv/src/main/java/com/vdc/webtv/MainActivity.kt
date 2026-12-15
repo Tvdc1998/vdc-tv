@@ -3,9 +3,11 @@ package com.vdc.webtv
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -50,7 +52,15 @@ class MainActivity : AppCompatActivity() {
             }
             setInitialScale(0)
 
-            webChromeClient = WebChromeClient()
+            webChromeClient =
+                object : WebChromeClient() {
+                    // Player errors are logged by the web app; forward them to logcat
+                    // so playback problems are visible in Android Studio.
+                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                        Log.d("WebTV", "${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                        return true
+                    }
+                }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView?,
@@ -93,7 +103,39 @@ class MainActivity : AppCompatActivity() {
             onBackPressedDispatcher.onBackPressed()
             return true
         }
+        val mapped = mapRemoteKey(event.keyCode)
+        if (mapped != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                dispatchJsKey(mapped.first, mapped.second)
+            }
+            // Consume both down and up so the WebView does not also run its own
+            // native focus navigation on top of the app's spatial focus manager.
+            return true
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Android TV / Chromecast remote keys mapped to DOM keyboard keys. */
+    private fun mapRemoteKey(keyCode: Int): Pair<String, Int>? =
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp" to 38
+            KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown" to 40
+            KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft" to 37
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight" to 39
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter" to 13
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "MediaPlayPause" to 85
+            KeyEvent.KEYCODE_MEDIA_PLAY -> "MediaPlay" to 126
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> "MediaPause" to 127
+            KeyEvent.KEYCODE_MEDIA_STOP -> "MediaStop" to 86
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "MediaFastForward" to 90
+            KeyEvent.KEYCODE_MEDIA_REWIND -> "MediaRewind" to 89
+            else -> null
+        }
+
+    private fun dispatchJsKey(key: String, keyCode: Int) {
+        val js =
+            "(function(){var e=new KeyboardEvent('keydown',{key:'$key',keyCode:$keyCode,which:$keyCode,bubbles:true,cancelable:true});document.dispatchEvent(e);})();"
+        webView.evaluateJavascript(js, null)
     }
 
     override fun onResume() {

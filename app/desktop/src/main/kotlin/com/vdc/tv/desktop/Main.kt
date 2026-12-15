@@ -18,6 +18,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.vdc.tv.desktop.di.DesktopDependencies
 import com.vdc.tv.desktop.presentation.DesktopApp
 import com.vdc.tv.desktop.presentation.theme.DesktopTheme
+import com.vdc.tv.desktop.util.DesktopImageLoader
 import com.vdc.tv.desktop.util.Timber
 
 fun main() = application {
@@ -25,7 +26,9 @@ fun main() = application {
     Timber.plant(DesktopTimberTree())
 
     // Initialize desktop dependency graph
-    val deps = remember { DesktopDependencies.initialize() }
+    val deps = remember {
+        DesktopDependencies.initialize().also { DesktopImageLoader.install(it.appPreferences) }
+    }
 
     val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
 
@@ -55,6 +58,7 @@ fun main() = application {
                 deps = deps,
                 windowState = windowState,
                 searchShortcutToken = searchShortcutToken,
+                mainWindow = window,
             )
         }
     }

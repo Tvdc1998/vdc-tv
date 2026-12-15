@@ -1,6 +1,7 @@
 package com.vdc.tv.desktop.presentation.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +29,7 @@ import com.vdc.tv.desktop.data.DesktopAppPreferences
 import com.vdc.tv.desktop.data.DesktopHomeSection
 import com.vdc.tv.desktop.data.DesktopJellyfinApi
 import com.vdc.tv.desktop.data.DesktopMediaRepository
+import com.vdc.tv.desktop.player.mpv.LibMpv
 import com.vdc.tv.desktop.data.DesktopServerDatabase
 import com.vdc.tv.desktop.presentation.components.ProfileAvatar
 import com.vdc.tv.desktop.util.Timber
@@ -55,6 +57,8 @@ fun SettingsScreen(
     var seekBackInc by remember { mutableStateOf(appPreferences.playerSeekBackInc.toString()) }
     var seekForwardInc by remember { mutableStateOf(appPreferences.playerSeekForwardInc.toString()) }
     var hwdec by remember { mutableStateOf(appPreferences.playerMpvHwdec) }
+    var playerEngine by remember { mutableStateOf(appPreferences.playerEngine) }
+    val mpvLibraryAvailable = remember { LibMpv.isAvailable() }
 
     var homeSectionOrder by remember { mutableStateOf(appPreferences.homeSectionOrder) }
     var homeSectionEnabled by remember {
@@ -409,6 +413,47 @@ fun SettingsScreen(
                         singleLine = true,
                     )
                 }
+
+                Text("Video engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+                listOf(
+                    "mpv" to "MPV (recommended) — plays MKV, HEVC, EAC3, DTS and embedded subtitles",
+                    "system" to "System player — opens the video in your Windows video app",
+                ).forEach { (engine, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                playerEngine = engine
+                                appPreferences.setPlayerEngine(engine)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = playerEngine == engine,
+                            onClick = {
+                                playerEngine = engine
+                                appPreferences.setPlayerEngine(engine)
+                            },
+                        )
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+
+                Text(
+                    text = if (mpvLibraryAvailable) {
+                        "MPV library found. Hardware decoding: $hwdec"
+                    } else {
+                        "MPV library NOT found. Put libmpv-2.dll next to VdC-TV.exe " +
+                            "or in %USERPROFILE%\\.vdc-tv, then restart the app."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (mpvLibraryAvailable) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
 
                 OutlinedTextField(
                     value = hwdec,

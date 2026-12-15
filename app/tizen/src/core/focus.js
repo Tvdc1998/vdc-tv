@@ -1,10 +1,24 @@
 /* ------------------------------------------------------------------
-   Spatial focus navigation for TV remotes (zero-reflow fast paths)
+   Spatial focus navigation for TV remotes (Moonfin-inspired)
+
+   - Horizontal moves inside a known row are a simple sibling walk.
+   - Otherwise a directional move scores every visible focusable by how
+     far it lies in the pressed direction and how far it is off the
+     current cross axis. Edge gaps and cross distance are used instead
+     of plain centre distance, so controls that are offset, have
+     different sizes or sit in different rows still resolve to the
+     nearest sensible target.
+   - Strict pass: Moonfin-style "fully in that direction" candidates,
+     scored by main edge gap + cross distance * 2.
+   - Relaxed pass: when nothing lies fully in that direction (offset
+     controls, overlapping rows) fall back to candidates whose centre
+     is in that direction, scored by centre distance + cross distance * 2.
 ------------------------------------------------------------------ */
 
 const FOCUSABLE = '[data-focusable]:not([disabled]):not([data-disabled="true"])';
 const NATIVE_FOCUSABLE_TAGS = new Set(['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA']);
-const ROW_SELECTOR = '.row-scroller, .avatar-row, .main-nav, .hero-actions, .hero-dots, .profiles-actions, .profile-edit-actions, .password-input-row';
+const ROW_SELECTOR =
+  '.app-header, .row-scroller, .avatar-row, .hero-actions, .hero-dots, .profiles-actions, .profile-edit-actions, .password-input-row, .player-buttons, .player-timeline, .player-top-actions, .drawer-offset-buttons, .drawer-list, .chip-row, .modal-actions, .offset-control, .sub-toolbar, .detail-actions';
 
 function ensureTabIndex(el) {
   if (!el || NATIVE_FOCUSABLE_TAGS.has(el.tagName)) return;
@@ -15,9 +29,13 @@ function ensureTabIndex(el) {
 
 function isVisible(el) {
   if (!el || !el.isConnected) return false;
-  if (el.offsetParent === null && el.tagName !== 'BODY') return false;
+  if (el.disabled || el.dataset?.disabled === 'true') return false;
   if (el.closest('[hidden], [aria-hidden="true"]')) return false;
-  return true;
+  // getClientRects also covers position:fixed elements (offsetParent is null for those).
+  const rects = el.getClientRects();
+  if (!rects.length) return false;
+  const rect = rects[0];
+  return rect.width > 0 && rect.height > 0;
 }
 
 function center(rect) {
@@ -71,7 +89,7 @@ export class FocusManager {
   }
 
   setCurrent(el) {
-    if (this.current === el) return;
+    if (!el || this.current === el) return;
     if (this.current) {
       this.current.classList.remove('focused');
       this.current.removeAttribute('data-focused');
@@ -96,7 +114,7 @@ export class FocusManager {
       }
     }
 
-    const vScroller = el.closest('.screen-content, .profiles-screen.avatar-picker-mode');
+    const vScroller = el.closest('.screen-content, .profiles-screen.avatar-picker-mode, .modal-body, .sub-list');
     if (vScroller && vScroller.scrollHeight > vScroller.clientHeight) {
       const vPadding = 80;
       const elRect = el.getBoundingClientRect();
@@ -141,91 +159,148 @@ export class FocusManager {
     else this.setCurrent(this.current);
   }
 
+  /** Moves focus inside the current row when the pressed direction is horizontal. */
+  moveInRow(current, direction) {
+    const row = current.closest(ROW_SELECTOR);
+    if (!row || (direction !== 'left' && direction !== 'right')) return null;
+    const siblings = row.querySelectorAll(FOCUSABLE);
+    let idx = -1;
+    for (let i = 0; i < siblings.length; i++) {
+      if (siblings[i] === current) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) return null;
+    const step = direction === 'right' ? 1 : -1;
+    for (let j = idx + step; j >= 0 && j < siblings.length; j += step) {
+      const candidate = siblings[j];
+      if (isVisible(candidate)) {
+        this.focus(candidate);
+        return true;
+      }
+    }
+    // At the edge of an explicit row: stay put instead of jumping to another row.
+    return false;
+  }
+
   move(direction) {
     const current = isVisible(this.current) ? this.current : null;
     if (!current) {
       this.focusFirst();
-      return;
+      return false;
     }
 
-    // Fast path: horizontal movement within the same row (zero getBoundingClientRect loop).
+    // Fast path: horizontal movement within the same row.
     if (direction === 'left' || direction === 'right') {
-      // The header is a single visual strip even though the nav and the profile avatar live in
-      // different containers. Treat it as one row so Settings <-> profile always lands correctly
-      // instead of scoring against grid cards below.
-      const row = current.closest('.app-header') || current.closest(ROW_SELECTOR);
-      if (row) {
-        const siblings = row.querySelectorAll(FOCUSABLE);
-        let idx = -1;
-        for (let i = 0; i < siblings.length; i++) {
-          if (siblings[i] === current) {
-            idx = i;
-            break;
-          }
-        }
-        if (idx !== -1) {
-          const step = direction === 'right' ? 1 : -1;
-          for (let j = idx + step; j >= 0 && j < siblings.length; j += step) {
-            const candidate = siblings[j];
-            if (isVisible(candidate)) {
-              this.focus(candidate);
-              return;
-            }
-          }
-        }
-      }
+      const rowResult = this.moveInRow(current, direction);
+      if (rowResult !== null) return rowResult;
     }
 
-    // General spatial navigation (used for Up/Down and cross-container Left/Right).
     const list = this.list();
+    if (!list.length) return false;
     const from = current.getBoundingClientRect();
     const origin = center(from);
+    const horizontal = direction === 'left' || direction === 'right';
 
-    let best = null;
-    let bestScore = Infinity;
+    let bestStrict = null;
+    let bestStrictScore = Infinity;
+    let bestLoose = null;
+    let bestLooseScore = Infinity;
 
     for (let i = 0; i < list.length; i++) {
       const el = list[i];
       if (el === current) continue;
       const rect = el.getBoundingClientRect();
       const c = center(rect);
-      const dx = c.x - origin.x;
-      const dy = c.y - origin.y;
 
-      let primary;
-      let secondary;
-      if (direction === 'left') {
-        if (dx > -8) continue;
-        primary = -dx;
-        secondary = Math.abs(dy);
-      } else if (direction === 'right') {
-        if (dx < 8) continue;
-        primary = dx;
-        secondary = Math.abs(dy);
+      // ---- Strict pass (edge based, like Moonfin's mosaic / panel mover) ----
+      let strict = null;
+      let main = 0;
+      let cross = 0;
+      let tie = 0;
+
+      if (direction === 'right') {
+        if (rect.left >= from.right - 1) {
+          strict = 'right';
+          main = Math.max(0, rect.left - from.right);
+          // Vertical gap between the boxes; 0 when their rows overlap.
+          cross = Math.max(0, Math.abs(c.y - origin.y) - (rect.height + from.height) / 2);
+          tie = Math.abs(c.y - origin.y) * 0.02;
+        }
+      } else if (direction === 'left') {
+        if (rect.right <= from.left + 1) {
+          strict = 'left';
+          main = Math.max(0, from.left - rect.right);
+          cross = Math.max(0, Math.abs(c.y - origin.y) - (rect.height + from.height) / 2);
+          tie = Math.abs(c.y - origin.y) * 0.02;
+        }
+      } else if (direction === 'down') {
+        if (rect.top >= from.bottom - 1) {
+          strict = 'down';
+          main = Math.max(0, rect.top - from.bottom);
+          cross = Math.abs(c.x - origin.x);
+          // Overlap bonus: candidates sitting under the current box are preferred.
+          const overlap = Math.max(0, Math.min(from.right, rect.right) - Math.max(from.left, rect.left));
+          tie = -Math.min(overlap, 240) * 0.25;
+        }
       } else if (direction === 'up') {
-        if (dy > -8) continue;
-        primary = -dy;
-        secondary = Math.abs(dx);
-      } else {
-        if (dy < 8) continue;
-        primary = dy;
-        secondary = Math.abs(dx);
+        if (rect.bottom <= from.top + 1) {
+          strict = 'up';
+          main = Math.max(0, from.top - rect.bottom);
+          cross = Math.abs(c.x - origin.x);
+          const overlap = Math.max(0, Math.min(from.right, rect.right) - Math.max(from.left, rect.left));
+          tie = -Math.min(overlap, 240) * 0.25;
+        }
       }
 
-      const overlap =
-        direction === 'left' || direction === 'right'
-          ? Math.max(0, Math.min(from.bottom, rect.bottom) - Math.max(from.top, rect.top))
-          : Math.max(0, Math.min(from.right, rect.right) - Math.max(from.left, rect.left));
-      const overlapBonus = Math.min(overlap, 240) * 1.6;
+      if (strict) {
+        const score = main + cross * 2 + tie;
+        if (score < bestStrictScore) {
+          bestStrictScore = score;
+          bestStrict = el;
+        }
+        continue;
+      }
 
-      const score = primary + secondary * 1.7 - overlapBonus;
-      if (score < bestScore) {
-        bestScore = score;
-        best = el;
+      // ---- Relaxed pass (centre based) for offset / overlapping layouts ----
+      const dx = c.x - origin.x;
+      const dy = c.y - origin.y;
+      let primary;
+      let secondary;
+      if (direction === 'right') {
+        if (dx <= 1) continue;
+        primary = dx;
+        secondary = Math.abs(dy);
+      } else if (direction === 'left') {
+        if (dx >= -1) continue;
+        primary = -dx;
+        secondary = Math.abs(dy);
+      } else if (direction === 'down') {
+        if (dy <= 1) continue;
+        primary = dy;
+        secondary = Math.abs(dx);
+      } else {
+        if (dy >= -1) continue;
+        primary = -dy;
+        secondary = Math.abs(dx);
+      }
+      const overlap = horizontal
+        ? Math.max(0, Math.min(from.bottom, rect.bottom) - Math.max(from.top, rect.top))
+        : Math.max(0, Math.min(from.right, rect.right) - Math.max(from.left, rect.left));
+      const score = primary + secondary * 2 - Math.min(overlap, 240) * 0.25;
+      if (score < bestLooseScore) {
+        bestLooseScore = score;
+        bestLoose = el;
       }
     }
 
-    if (best) this.focus(best);
+    const best = bestStrict || bestLoose;
+    if (best) {
+      this.focus(best);
+      return true;
+    }
+    return false;
   }
 }
 

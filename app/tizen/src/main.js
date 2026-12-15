@@ -166,7 +166,12 @@ document.addEventListener('keydown', (event) => {
     const active = document.activeElement;
     if (active?.matches?.('[data-focusable]')) {
       if (isNativeActivatable(active)) {
-        // Native button/select activation handles Enter.
+        // Activate explicitly: Android WebView D-pad center (keyCode 23) does not
+        // always trigger the browser's default button click.
+        if (!event.defaultPrevented) {
+          event.preventDefault();
+          active.click?.();
+        }
         return;
       }
       if (!event.defaultPrevented) {

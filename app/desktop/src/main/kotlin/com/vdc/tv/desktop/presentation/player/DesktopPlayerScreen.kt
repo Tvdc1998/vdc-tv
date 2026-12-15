@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,17 +33,16 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindow
-import androidx.compose.ui.window.WindowPosition
-import androidx.compose.ui.window.rememberDialogState
+import androidx.compose.ui.window.DialogWindowScope
 import coil3.compose.AsyncImage
 import com.sun.jna.Native
 import com.vdc.tv.desktop.data.DesktopMediaRepository
 import com.vdc.tv.desktop.data.DesktopMediaSegment
 import com.vdc.tv.desktop.data.DesktopRemoteSubtitleDto
 import com.vdc.tv.desktop.player.mpv.DesktopMpvPlayer
+import com.vdc.tv.desktop.player.mpv.LibMpv
 import com.vdc.tv.desktop.presentation.theme.DesktopTheme
 import com.vdc.tv.desktop.util.Timber
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +61,8 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseMotionAdapter
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -72,6 +74,7 @@ fun DesktopPlayerScreen(
     mediaRepository: DesktopMediaRepository,
     mediaSourceId: String? = null,
     resumePositionTicks: Long = item.userData?.playbackPositionTicks ?: 0L,
+    parentWindow: java.awt.Window? = null,
     hwdec: String = "auto-safe",
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
@@ -81,6 +84,7 @@ fun DesktopPlayerScreen(
 ) {
     val scope = rememberCoroutineScope()
     var mpvPlayer by remember { mutableStateOf<DesktopMpvPlayer?>(null) }
+    var engineErrorMessage by remember { mutableStateOf<String?>(null) }
     var isControlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableStateOf(System.currentTimeMillis()) }
 
@@ -189,6 +193,17 @@ fun DesktopPlayerScreen(
 
         val player = DesktopMpvPlayer(canvas, hwdec = hwdec)
         mpvPlayer = player
+
+        if (!player.isReady) {
+            // libmpv is missing or broken: stop here and show what to do instead of a black screen.
+            engineErrorMessage = player.initError ?: LibMpv.missingLibraryMessage()
+            return@LaunchedEffect
+        }
+
+        Timber.i(
+            "Active video engine: MPV (embedded libmpv on an AWT canvas) for '${item.name}' " +
+                "(hwdec=$hwdec, vo=gpu, gpu sandbox=auto)"
+        )
 
         val streamUrl = mediaRepository.getDirectPlayStreamUrl(item.id, mediaSourceId)
         val resumePosSec = resumePositionTicks / 10_000_000.0
@@ -306,6 +321,11 @@ fun DesktopPlayerScreen(
         }
     }
 
+    engineErrorMessage?.let { message ->
+        VideoEngineErrorPanel(message = message, onClose = onClosePlayer)
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -360,31 +380,14 @@ fun DesktopPlayerScreen(
         // Synchronized Transparent Overlay Window: renders HUD & dialogs above heavyweight AWT Canvas
         val bounds = overlayBounds
         if (bounds != null && bounds.width > 50 && bounds.height > 50) {
-            val dialogState = rememberDialogState(
-                position = WindowPosition(bounds.x.dp, bounds.y.dp),
-                size = DpSize(bounds.width.dp, bounds.height.dp)
-            )
-
-            // Keep overlay window synchronized with the video canvas bounds
-            LaunchedEffect(bounds) {
-                dialogState.position = WindowPosition(bounds.x.dp, bounds.y.dp)
-                dialogState.size = DpSize(bounds.width.dp, bounds.height.dp)
-            }
-
-            DialogWindow(
+            // Modeless overlay. Compose's DialogWindow is document-modal by default, and a modal
+            // dialog disables its owner window: the main window's title bar buttons greyed out
+            // and the window could not be resized or moved while a video played.
+            ModelessOverlayWindow(
+                owner = parentWindow,
+                bounds = bounds,
                 onCloseRequest = onClosePlayer,
-                state = dialogState,
-                undecorated = true,
-                transparent = true,
-                resizable = false,
-                focusable = true,
-                alwaysOnTop = false,
             ) {
-                // Ensure the underlying AWT dialog window is truly transparent on Windows
-                LaunchedEffect(window) {
-                    window.background = AwtColor(0, 0, 0, 0)
-                }
-
                 DesktopTheme {
                     Box(
                         modifier = Modifier
@@ -687,6 +690,15 @@ fun DesktopPlayerScreen(
                                     }
                                 }
                             }
+                        }
+
+                        // Playback failure: explain it instead of a blank white or black screen.
+                        state?.playbackError?.let { message ->
+                            PlaybackErrorCard(
+                                message = message,
+                                onClose = onClosePlayer,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
                         }
 
                         // Skip Intro pill (bottom-right, stays visible independent of the HUD)
@@ -1158,8 +1170,133 @@ fun DesktopPlayerScreen(
     }
 }
 
-private fun updateCanvasBounds(canvas: Canvas, onBounds: (java.awt.Rectangle) -> Unit) {
-    SwingUtilities.invokeLater {
+/**
+ * Shown over the video when MPV could not open the stream, so a stall never looks like a freeze.
+ */
+@Composable
+private fun PlaybackErrorCard(message: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF1A1A1A).copy(alpha = 0.97f),
+        contentColor = Color.White,
+        modifier = modifier.widthIn(max = 640.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "This video could not be played",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.LightGray,
+            )
+            Text(
+                text = "Engine: MPV (libmpv). The server log and the app log show the same reason.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.Gray,
+            )
+            Button(onClick = onClose) { Text("Back") }
+        }
+    }
+}
+
+/**
+ * Shown when the MPV library is missing or cannot start. Explains where to put the library file.
+ */
+@Composable
+private fun VideoEngineErrorPanel(message: String, onClose: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1A1A1A),
+            contentColor = Color.White,
+            modifier = Modifier.widthIn(max = 720.dp),
+        ) {
+            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(
+                    text = "The video player could not start",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "MPV is the video engine of this app. It needs the libmpv library file.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.LightGray,
+                )
+                Text(
+                    text = "Tip: you can also play this item in your Windows video app. " +
+                        "Choose 'System player' in Settings -> Player.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Button(onClick = onClose) { Text("Back") }
+            }
+        }
+    }
+}
+
+/**
+ * Transparent, click-through-less overlay window that draws the player HUD on top of the
+ * heavyweight AWT video canvas.
+ *
+ * It is created as a MODELESS dialog on purpose. Compose's [DialogWindow] defaults to a
+ * document-modal dialog, and a modal dialog disables its owner window on Windows (like a Win32
+ * DialogBox): the owner's title bar minimize/maximize/close buttons grey out and the owner can no
+ * longer be moved or resized. A modeless dialog keeps the main window fully usable.
+ *
+ * The window bounds are copied from the video canvas in screen pixels, so the overlay covers
+ * exactly the client area and never the title bar or the resize borders.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun ModelessOverlayWindow(
+    owner: java.awt.Window?,
+    bounds: java.awt.Rectangle,
+    onCloseRequest: () -> Unit,
+    content: @Composable DialogWindowScope.() -> Unit,
+) {
+    val currentOnCloseRequest by rememberUpdatedState(onCloseRequest)
+
+    DialogWindow(
+        visible = true,
+        create = {
+            val initialBounds = java.awt.Rectangle(bounds)
+            ComposeDialog(owner, java.awt.Dialog.ModalityType.MODELESS).also { dialog ->
+                dialog.isUndecorated = true
+                dialog.isResizable = false
+                dialog.isTransparent = true
+                dialog.background = AwtColor(0, 0, 0, 0)
+                dialog.bounds = initialBounds
+                dialog.addWindowListener(object : WindowAdapter() {
+                    override fun windowClosing(e: WindowEvent?) {
+                        currentOnCloseRequest()
+                    }
+                })
+            }
+        },
+        dispose = { it.dispose() },
+        update = { dialog ->
+            if (dialog.bounds != bounds) {
+                dialog.bounds = java.awt.Rectangle(bounds)
+            }
+        },
+        content = content,
+    )
+}
+
+private fun updateCanvasBounds(canvas: Canvas, onBounds: (java.awt.Rectangle) -> Unit) {    SwingUtilities.invokeLater {
         try {
             if (canvas.isShowing) {
                 val loc = canvas.locationOnScreen

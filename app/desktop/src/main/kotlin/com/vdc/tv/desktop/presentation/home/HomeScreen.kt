@@ -43,6 +43,9 @@ import com.vdc.tv.desktop.presentation.components.LandscapeMediaCard
 import com.vdc.tv.desktop.presentation.components.MediaPosterCard
 import com.vdc.tv.desktop.presentation.theme.CinemaColors
 import com.vdc.tv.desktop.util.Timber
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -74,34 +77,77 @@ fun HomeScreen(
             isLoading = true
             errorMessage = null
             try {
-                val views = mediaRepository.getUserViews()
-                userViews = views
-                featuredItems = try { mediaRepository.getFeaturedItems(6) } catch (e: Exception) { Timber.e(e, "Featured items failed"); emptyList() }
-                resumeItems = try { mediaRepository.getResumeItems(15) } catch (e: Exception) { Timber.e(e, "Resume items failed"); emptyList() }
-                nextUpItems = try { mediaRepository.getNextUp(15) } catch (e: Exception) { Timber.e(e, "NextUp items failed"); emptyList() }
-                latestMovies = try { mediaRepository.getLatestByKind(BaseItemKind.MOVIE, 20) } catch (e: Exception) { Timber.e(e, "Latest movies failed"); emptyList() }
-                latestShows = try { mediaRepository.getLatestByKind(BaseItemKind.SERIES, 20) } catch (e: Exception) { Timber.e(e, "Latest shows failed"); emptyList() }
-
-                libraryLatestRows = appPreferences.homeLibraryRowIds.mapNotNull { libraryId ->
-                    val view = views.firstOrNull { it.id == libraryId } ?: return@mapNotNull null
-                    val items = try {
-                        mediaRepository.getLatestItems(parentId = libraryId, limit = 20)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Latest items failed for library '${view.name}'")
-                        emptyList()
+                coroutineScope {
+                    // Every request below is independent, so they all run at the same time.
+                    // The user waits for the slowest request instead of the sum of all requests.
+                    val viewsDeferred = async<List<BaseItemDto>> { mediaRepository.getUserViews() }
+                    val featuredDeferred = async<List<BaseItemDto>> {
+                        try { mediaRepository.getFeaturedItems(6) } catch (e: Exception) { Timber.e(e, "Featured items failed"); emptyList() }
                     }
-                    if (items.isEmpty()) null else libraryId to items
-                }.toMap()
-
-                genreRows = appPreferences.homeGenreNames.mapNotNull { genre ->
-                    val items = try {
-                        mediaRepository.getItemsByGenre(genre, 20)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Genre items failed for '$genre'")
-                        emptyList()
+                    val resumeDeferred = async<List<BaseItemDto>> {
+                        try { mediaRepository.getResumeItems(15) } catch (e: Exception) { Timber.e(e, "Resume items failed"); emptyList() }
                     }
-                    if (items.isEmpty()) null else genre to items
-                }.toMap()
+                    val nextUpDeferred = async<List<BaseItemDto>> {
+                        try { mediaRepository.getNextUp(15) } catch (e: Exception) { Timber.e(e, "NextUp items failed"); emptyList() }
+                    }
+                    val latestMoviesDeferred = async<List<BaseItemDto>> {
+                        try { mediaRepository.getLatestByKind(BaseItemKind.MOVIE, 20) } catch (e: Exception) { Timber.e(e, "Latest movies failed"); emptyList() }
+                    }
+                    val latestShowsDeferred = async<List<BaseItemDto>> {
+                        try { mediaRepository.getLatestByKind(BaseItemKind.SERIES, 20) } catch (e: Exception) { Timber.e(e, "Latest shows failed"); emptyList() }
+                    }
+
+                    val views = viewsDeferred.await()
+                    userViews = views
+                    featuredItems = featuredDeferred.await()
+                    resumeItems = resumeDeferred.await()
+                    nextUpItems = nextUpDeferred.await()
+                    latestMovies = latestMoviesDeferred.await()
+                    latestShows = latestShowsDeferred.await()
+
+                    val libraryRowDeferred = mutableListOf<Pair<UUID, Deferred<List<BaseItemDto>>>>()
+                    for (libraryId in appPreferences.homeLibraryRowIds) {
+                        val view = views.firstOrNull { it.id == libraryId } ?: continue
+                        libraryRowDeferred.add(
+                            libraryId to async<List<BaseItemDto>> {
+                                try {
+                                    mediaRepository.getLatestItems(parentId = libraryId, limit = 20)
+                                } catch (e: Exception) {
+                                    Timber.e(e, "Latest items failed for library '${view.name}'")
+                                    emptyList()
+                                }
+                            }
+                        )
+                    }
+
+                    val genreRowDeferred = mutableListOf<Pair<String, Deferred<List<BaseItemDto>>>>()
+                    for (genre in appPreferences.homeGenreNames) {
+                        genreRowDeferred.add(
+                            genre to async<List<BaseItemDto>> {
+                                try {
+                                    mediaRepository.getItemsByGenre(genre, 20)
+                                } catch (e: Exception) {
+                                    Timber.e(e, "Genre items failed for '$genre'")
+                                    emptyList()
+                                }
+                            }
+                        )
+                    }
+
+                    val loadedLibraryRows = mutableMapOf<UUID, List<BaseItemDto>>()
+                    for ((libraryId, deferred) in libraryRowDeferred) {
+                        val items = deferred.await()
+                        if (items.isNotEmpty()) loadedLibraryRows[libraryId] = items
+                    }
+                    libraryLatestRows = loadedLibraryRows
+
+                    val loadedGenreRows = mutableMapOf<String, List<BaseItemDto>>()
+                    for ((genre, deferred) in genreRowDeferred) {
+                        val items = deferred.await()
+                        if (items.isNotEmpty()) loadedGenreRows[genre] = items
+                    }
+                    genreRows = loadedGenreRows
+                }
             } catch (e: Exception) {
                 Timber.e(e, "Failed loading home content")
                 errorMessage = "${e::class.simpleName}: ${e.message}"

@@ -43,7 +43,6 @@ dependencies {
 }
 
 val tizenDir = rootProject.file("app/tizen")
-val webAssetsDir = layout.projectDirectory.dir("src/main/assets/web")
 
 val buildWebApp by tasks.registering(Exec::class) {
     workingDir = tizenDir
@@ -55,10 +54,10 @@ val buildWebApp by tasks.registering(Exec::class) {
     }
 }
 
-val syncWebAssets by tasks.registering(Sync::class) {
+val syncWebAssets by tasks.registering(Exec::class) {
     dependsOn(buildWebApp)
-    from(tizenDir.resolve("dist"))
-    into(webAssetsDir)
+    workingDir = rootProject.file("app/webtv")
+    commandLine("node", "scripts/sync-web.mjs")
 }
 
 if (providers.gradleProperty("syncTizenAssets").orNull == "true") {

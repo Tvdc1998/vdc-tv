@@ -36,6 +36,8 @@ data class MpvState(
     val chapters: List<MpvChapter> = emptyList(),
     val isEof: Boolean = false,
     val isFileLoaded: Boolean = false,
+    /** Set when MPV could not open or decode the stream; shown in the player UI. */
+    val playbackError: String? = null,
 )
 
 /**
@@ -49,12 +51,27 @@ class DesktopMpvPlayer(
     private var handle: Pointer? = null
     private var isDestroyed = false
 
+    /** `true` when libmpv loaded and a player instance exists. */
+    val isReady: Boolean get() = handle != null
+
+    /** Message that explains why the player could not start, or `null` when it did start. */
+    var initError: String? = null
+        private set
+
     private val _state = MutableStateFlow(MpvState())
     val state = _state.asStateFlow()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var eventLoopJob: Job? = null
     private var pendingStartSeekSeconds: Double = 0.0
+
+    private var currentUrl: String? = null
+    private var currentStartSeconds: Double = 0.0
+    private var retriedWithSoftwareDecoding = false
+    private var startupWatchdogJob: Job? = null
+
+    /** `true` when the file opened and the first frame is ready. */
+    private var fileLoadedOnce = false
 
     init {
         try {
@@ -74,7 +91,15 @@ class DesktopMpvPlayer(
             lib!!.mpv_set_option_string(mpv, "wid", wid.toString())
             lib!!.mpv_set_option_string(mpv, "profile", "fast")
             lib!!.mpv_set_option_string(mpv, "vo", "gpu")
+            // Force the Direct3D 11 output on Windows. Autodetect sometimes picks a context that
+            // fails on some drivers, and then the video window stays blank (or white).
+            if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+                lib!!.mpv_set_option_string(mpv, "gpu-api", "d3d11")
+                lib!!.mpv_set_option_string(mpv, "gpu-context", "d3d11")
+            }
             lib!!.mpv_set_option_string(mpv, "hwdec", if (hwdec.isBlank() || hwdec == "auto") "auto-safe" else hwdec)
+            // Black surface instead of a white one when no frame can be shown.
+            lib!!.mpv_set_option_string(mpv, "background-color", "#000000")
             lib!!.mpv_set_option_string(mpv, "hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
             lib!!.mpv_set_option_string(mpv, "tls-verify", "no")
             lib!!.mpv_set_option_string(mpv, "user-agent", "VdC-TV-Desktop/1.0.2")
@@ -108,7 +133,8 @@ class DesktopMpvPlayer(
 
             startEventLoop()
         } catch (e: Throwable) {
-            Timber.e(e, "Failed to initialize DesktopMpvPlayer")
+            initError = e.message ?: e.javaClass.simpleName
+            Timber.e(e, "Failed to initialize DesktopMpvPlayer: $initError")
         }
     }
 
@@ -122,7 +148,9 @@ class DesktopMpvPlayer(
                 when (event.event_id) {
                     LibMpv.MPV_EVENT_NONE -> {}
                     LibMpv.MPV_EVENT_FILE_LOADED -> {
-                        _state.value = _state.value.copy(isFileLoaded = true)
+                        fileLoadedOnce = true
+                        startupWatchdogJob?.cancel()
+                        _state.value = _state.value.copy(isFileLoaded = true, playbackError = null)
                         if (pendingStartSeekSeconds > 0.0) {
                             val seekTarget = pendingStartSeekSeconds
                             pendingStartSeekSeconds = 0.0
@@ -148,13 +176,35 @@ class DesktopMpvPlayer(
                     }
                     LibMpv.MPV_EVENT_END_FILE -> {
                         val endPtr = event.data
-                        if (endPtr != null) {
-                            val endInfo = LibMpv.MpvEventEndFile(endPtr)
-                            Timber.w("MPV_EVENT_END_FILE: reason=${endInfo.reason}, error=${endInfo.error}")
+                        val endInfo = endPtr?.let { LibMpv.MpvEventEndFile(it) }
+                        Timber.w("MPV_EVENT_END_FILE: reason=${endInfo?.reason}, error=${endInfo?.error}")
+
+                        val failed = endInfo != null && (endInfo.reason == 4 || endInfo.error < 0)
+                        if (failed && !fileLoadedOnce && !retriedWithSoftwareDecoding) {
+                            // Hardware decoding can fail on 10-bit HEVC and some MKV files.
+                            // Try one time more with software decoding before giving up.
+                            retriedWithSoftwareDecoding = true
+                            Timber.w("MPV could not start playback, retrying with software decoding")
+                            _state.value = _state.value.copy(
+                                playbackError = "Hardware decoding failed. Retrying with software decoding…"
+                            )
+                            retryWithSoftwareDecoding()
+                        } else if (failed && !fileLoadedOnce) {
+                            _state.value = _state.value.copy(
+                                isEof = true,
+                                playbackError = buildString {
+                                    append("MPV could not open this video")
+                                    append(" (mpv error ")
+                                    append(endInfo?.error ?: 0)
+                                    append(").\n\n")
+                                    append("The server did not send a playable stream. Check that the item has a video file ")
+                                    append("and that the stream URL with ApiKey is correct.\n\n")
+                                    append(currentUrl ?: "")
+                                },
+                            )
                         } else {
-                            Timber.w("MPV_EVENT_END_FILE")
+                            _state.value = _state.value.copy(isEof = true)
                         }
-                        _state.value = _state.value.copy(isEof = true)
                     }
                 }
             }
@@ -197,10 +247,45 @@ class DesktopMpvPlayer(
         }
     }
 
+    /** Reloads the current file with hardware decoding turned off. */
+    private fun retryWithSoftwareDecoding() {
+        val mpv = handle ?: return
+        val l = lib ?: return
+        val url = currentUrl ?: return
+        l.mpv_set_property_string(mpv, "hwdec", "no")
+        fileLoadedOnce = false
+        pendingStartSeekSeconds = currentStartSeconds
+        l.mpv_command(mpv, arrayOf("loadfile", url, "replace"))
+        l.mpv_set_property_string(mpv, "pause", "no")
+        startStartupWatchdog()
+    }
+
+    /** Shows an error message when no frame arrives, so the user never sees a blank player. */
+    private fun startStartupWatchdog() {
+        startupWatchdogJob?.cancel()
+        startupWatchdogJob = scope.launch {
+            delay(20_000)
+            val st = _state.value
+            if (!fileLoadedOnce && st.positionSeconds <= 0.0 && st.playbackError == null) {
+                Timber.w("MPV did not start playback within 20 seconds")
+                _state.value = st.copy(
+                    playbackError = "The video did not start within 20 seconds.\n\n" +
+                        "The stream may be slow, or the server refused the request. URL:\n" +
+                        (currentUrl ?: "")
+                )
+            }
+        }
+    }
+
     fun loadFile(url: String, startPositionSeconds: Double = 0.0) {
         val mpv = handle ?: return
         val l = lib ?: return
         Timber.i("MPV loading file: $url, startPosition: $startPositionSeconds")
+        currentUrl = url
+        currentStartSeconds = startPositionSeconds
+        fileLoadedOnce = false
+        retriedWithSoftwareDecoding = false
+        _state.value = _state.value.copy(playbackError = null, isFileLoaded = false, isEof = false)
         pendingStartSeekSeconds = startPositionSeconds
         if (startPositionSeconds > 0.0) {
             l.mpv_set_option_string(mpv, "start", "+$startPositionSeconds")
@@ -208,6 +293,7 @@ class DesktopMpvPlayer(
         }
         l.mpv_command(mpv, arrayOf("loadfile", url, "replace"))
         l.mpv_set_property_string(mpv, "pause", "no")
+        startStartupWatchdog()
     }
 
     fun play() {

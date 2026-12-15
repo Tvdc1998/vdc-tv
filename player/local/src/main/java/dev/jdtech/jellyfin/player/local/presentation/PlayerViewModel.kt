@@ -94,6 +94,7 @@ constructor(
     private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
     private var currentMediaItemSegments: List<FindroidSegment> = emptyList()
+    private var segmentsItemId: UUID? = null
 
     // Segments preferences
     var segmentsSkipButton: Boolean = false
@@ -290,62 +291,32 @@ constructor(
     }
 
     fun updateCurrentSegment() {
-        Timber.d("Updating current segment")
         viewModelScope.launch(Dispatchers.Main) {
-            val bingeWatchThreshold = appPreferences.getValue(appPreferences.playerBingeWatchThreshold)
-            val duration = player.duration
             val position = player.currentPosition
+            val duration = player.duration
 
-            if (duration > 0 && player.hasNextMediaItem()) {
-                val remainingTime = duration - position
-                val currentSegment = if (currentMediaItemSegments.isNotEmpty()) {
-                    currentMediaItemSegments.find { it.type == FindroidSegmentType.OUTRO && position in it.startTicks..<it.endTicks }
-                } else null
-
-                if (currentSegment != null) {
-                    val segmentRemaining = currentSegment.endTicks - position
-                    val countdown = (segmentRemaining / 1000).toInt().coerceAtLeast(0)
-                    _uiState.update { it.copy(nextEpisodePopupVisible = true, nextEpisodeCountdown = countdown) }
-                    if (countdown <= 0) {
-                        playNextEpisode()
-                    }
-                    return@launch
-                } else if (remainingTime <= bingeWatchThreshold) {
-                    val countdown = (remainingTime / 1000).toInt().coerceAtLeast(0)
-                    _uiState.update { it.copy(nextEpisodePopupVisible = true, nextEpisodeCountdown = countdown) }
-                    if (countdown <= 0) {
-                        playNextEpisode()
-                    }
-                    return@launch
-                }
-            }
-
-            // If not in binge watch zone, ensure popup is hidden
-            if (_uiState.value.nextEpisodePopupVisible) {
-                _uiState.update { it.copy(nextEpisodePopupVisible = false) }
-            }
-
-            if (currentMediaItemSegments.isEmpty()) {
+            // While the next episode popup is visible, the skip button is not updated
+            if (updateNextEpisodePopup(position, duration)) {
                 return@launch
             }
 
-            val milliSeconds = player.currentPosition
-
-            // Get current segment, - 100 milliseconds to avoid showing button after segment ends
+            // Only use segments of the current item that contain the position.
+            // Window is [startTicks, endTicks), all values in milliseconds.
             val currentSegment =
-                currentMediaItemSegments.find { segment ->
-                    milliSeconds in segment.startTicks..<(segment.endTicks - 100L)
-                }
+                currentMediaItemSegments
+                    .filter { position >= it.startTicks && position < it.endTicks }
+                    .minByOrNull { it.startTicks }
 
             if (currentSegment == null) {
-                // Remove button if not pressed and there is no current segment
+                // Hide the button as soon as the position leaves the window
                 if (_uiState.value.currentSegment != null) {
+                    Timber.tag("SegmentInfo").d("No segment at %d ms, hiding button", position)
                     _uiState.update { it.copy(currentSegment = null) }
                 }
                 return@launch
             }
 
-            Timber.tag("SegmentInfo").d("currentSegment: %s", currentSegment)
+            Timber.tag("SegmentInfo").d("currentSegment at %d ms: %s", position, currentSegment)
 
             if (
                 segmentsAutoSkip &&
@@ -368,6 +339,42 @@ constructor(
                 _uiState.update { it.copy(currentSegment = null) }
             }
         }
+    }
+
+    /**
+     * Updates the next episode popup.
+     *
+     * @return true when the popup is visible, so the skip button is left alone.
+     */
+    private fun updateNextEpisodePopup(position: Long, duration: Long): Boolean {
+        if (duration > 0 && player.hasNextMediaItem()) {
+            val outroSegment =
+                currentMediaItemSegments.firstOrNull { segment ->
+                    segment.type == FindroidSegmentType.OUTRO &&
+                        position >= segment.startTicks &&
+                        position < segment.endTicks
+                }
+            val remainingTime =
+                outroSegment?.let { it.endTicks - position } ?: (duration - position)
+            val bingeWatchThreshold =
+                appPreferences.getValue(appPreferences.playerBingeWatchThreshold)
+
+            if (outroSegment != null || remainingTime <= bingeWatchThreshold) {
+                val countdown = (remainingTime / 1000).toInt().coerceAtLeast(0)
+                _uiState.update {
+                    it.copy(nextEpisodePopupVisible = true, nextEpisodeCountdown = countdown)
+                }
+                if (countdown <= 0) {
+                    playNextEpisode()
+                }
+                return true
+            }
+        }
+
+        if (_uiState.value.nextEpisodePopupVisible) {
+            _uiState.update { it.copy(nextEpisodePopupVisible = false) }
+        }
+        return false
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -572,12 +579,39 @@ constructor(
     }
 
     private suspend fun getSegments(itemId: UUID) {
+        // Reset first, so a new episode never inherits segments of the previous one
+        segmentsItemId = itemId
+        currentMediaItemSegments = emptyList()
+        _uiState.update { it.copy(currentSegment = null) }
+
         try {
-            currentMediaItemSegments = repository.getSegments(itemId)
+            val segments = repository.getSegments(itemId).map { it.toMilliseconds() }
+                .filter { it.endTicks > it.startTicks }
+
+            // A slow request for an old item must not overwrite the current item
+            if (segmentsItemId != itemId) return
+
+            currentMediaItemSegments = segments
+            Timber.tag("SegmentInfo")
+                .d("Loaded %d segments for %s: %s", segments.size, itemId, segments)
         } catch (e: Exception) {
             currentMediaItemSegments = emptyList()
             Timber.e(e)
         }
+    }
+
+    /**
+     * Some servers report segment times in ticks (10,000,000 per second), other servers report
+     * milliseconds. Use the media duration to detect ticks and convert them to milliseconds.
+     */
+    private fun FindroidSegment.toMilliseconds(): FindroidSegment {
+        val durationMs = player.duration
+        if (durationMs <= 0) return this
+
+        val looksLikeTicks = startTicks > durationMs || endTicks > durationMs
+        if (!looksLikeTicks) return this
+
+        return copy(startTicks = startTicks / 10_000, endTicks = endTicks / 10_000)
     }
 
     private suspend fun getTrickplay(item: PlayerItem) {
@@ -623,6 +657,8 @@ constructor(
     }
 
     fun skipSegment(segment: FindroidSegment) {
+        Timber.tag("SegmentInfo")
+            .d("Skipping %s to %d ms", segment.type, segment.endTicks)
         if (shouldSkipToNextEpisode(segment)) {
             player.seekToNextMediaItem()
         } else {

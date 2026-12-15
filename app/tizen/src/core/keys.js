@@ -20,6 +20,13 @@ export const KEY = {
   MEDIA_FF: 417,
   MEDIA_RW: 412,
   MEDIA_RECORD: 416,
+  // Android TV / Chromecast / WebView hardware media keys.
+  ANDROID_MEDIA_PLAY_PAUSE: 85,
+  ANDROID_MEDIA_STOP: 86,
+  ANDROID_MEDIA_PLAY: 126,
+  ANDROID_MEDIA_PAUSE: 127,
+  ANDROID_MEDIA_FF: 90,
+  ANDROID_MEDIA_RW: 89,
   RED: 403,
   GREEN: 404,
   YELLOW: 405,
@@ -90,6 +97,24 @@ export function isBackEvent(event) {
 export function isEnterEvent(event) {
   const code = keyCode(event);
   return code === KEY.ENTER || code === KEY.DPAD_CENTER || event.key === 'Enter' || event.key === 'Select';
+}
+
+export function isPlayPauseKey(code) {
+  return (
+    code === KEY.MEDIA_PLAY_PAUSE ||
+    code === KEY.MEDIA_PLAY ||
+    code === KEY.MEDIA_PAUSE ||
+    code === KEY.ANDROID_MEDIA_PLAY_PAUSE ||
+    code === KEY.ANDROID_MEDIA_PLAY ||
+    code === KEY.ANDROID_MEDIA_PAUSE
+  );
+}
+
+export function isMediaKey(code, type) {
+  if (type === 'ff') return code === KEY.MEDIA_FF || code === KEY.ANDROID_MEDIA_FF;
+  if (type === 'rw') return code === KEY.MEDIA_RW || code === KEY.ANDROID_MEDIA_RW;
+  if (type === 'stop') return code === KEY.MEDIA_STOP || code === KEY.ANDROID_MEDIA_STOP;
+  return false;
 }
 
 /** Register media keys through the Tizen input device API when available. */

@@ -150,7 +150,14 @@ class DesktopAppPreferences {
     }
 
     // Player
-    val playerMpv: Boolean get() = getBoolean("pref_player_mpv", false)
+    /**
+     * Video engine used to play items: "mpv" (default, plays almost every file) or "system"
+     * (opens the stream in the app Windows uses for that file type).
+     */
+    val playerEngine: String get() = getString("pref_player_engine") ?: "mpv"
+    fun setPlayerEngine(value: String) = setString("pref_player_engine", value)
+
+    val playerMpv: Boolean get() = playerEngine != "system"
     val playerMpvHwdec: String get() = getString("pref_player_mpv_hwdec") ?: "auto"
     val playerMpvVo: String get() = getString("pref_player_mpv_vo") ?: "gpu"
     val playerMpvAo: String get() = getString("pref_player_mpv_ao") ?: "pulse"
@@ -177,6 +184,9 @@ class DesktopAppPreferences {
     // Cache
     val imageCache: Boolean get() = getBoolean("pref_image_cache", true)
     val imageCacheSize: Int get() = getInt("pref_image_cache_size", 20)
+
+    /** Keeps Jellyfin JSON answers on disk, so screens open faster on a repeat visit. */
+    val apiCache: Boolean get() = getBoolean("pref_api_cache", true)
 
     // ---- Helpers ----
 
